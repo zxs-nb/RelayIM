@@ -1,0 +1,52 @@
+# 09　本人动手验收
+
+## 今天就能运行
+
+下方第一组命令只需要 Python 3 标准库，在解压后的根目录执行，无需数据库。模型是可执行的规则示例，不能证明 C++ 实现、InnoDB 并发或真实 TCP 已经正确。
+
+```bash
+python3 tools/check_plan.py
+python3 tools/wire.py --self-test
+python3 tools/delivery_model.py
+python3 -m unittest discover -s tests/plan -v
+```
+
+预期看到 12 张任务卡及链接检查成功、帧自检成功、mid 游标漏读 41、seq 顺序包含 42 和 41，以及自动测试 OK。先说出如果把游标先写、正文后写，中途进程退出会有什么后果。
+
+## 后续模块交付的执行接口
+
+**以下属于未来的验收契约，随对应模块实现后使用。** Codex 交接时将规划命令替换为已跑通的真实命令。手动动作按任务卡编号 Mxx-B 记录。无法运行的命令不得作为通过依据。
+
+|引入|应提供的入口|应观察的结果|
+|---|---|---|
+|M00|cmake --preset debug → cmake --build --preset debug → ctest --preset debug --no-tests=error --output-on-failure|看测试数、依赖版本和实际编译选项。配置成功不足以证明链接成功|
+|M01 起|ctest --preset debug -L M01 --no-tests=error --output-on-failure，按模块替换标签|本模块通过后再跑全量，零用例视为失败|
+|M02|启动本机 9101 测试服务，再跑 python3 tools/wire.py --port 9101|连接分片发送两个 PING，按顺序获得两个 PONG；非法帧连接关闭|
+|M03|docker compose -p relayim_lab -f deploy/lab.yml up -d mysql|独立数据库就绪，测试用户权限最小。测试实例只绑定回环|
+|M04 起|python3 clients/cli/main.py --port 9101 --profile alice|交互输入口令，打印节点、账号、rid 和处理结果，命令行历史无口令|
+|M07 起|docker compose -p relayim_lab -f deploy/lab.yml up -d --build|节点 A、B 分别映射 9101、9102，数据库和 Redis 通过健康检查|
+|M10|同一 Compose 额外提供代理 9100；python3 tests/fault/run.py --case committed-before-reply|联合故障可重复，重连成功，核对一份消息和对应收件箱行|
+|M11|python3 bench/run.py --scenario uniform --clients 20 --seconds 60|先跑低负载冒烟，保存配置、错误数、吞吐和分位数，禁止拿冒烟数字当容量|
+
+## 双终端操作脚本
+
+CLI 的交互命令是设计输入。实现时需提供 help、错误示例和清理说明。新环境先创建 alice_lab 与 bob_lab，确认服务端返回的实际 uid。用测试配置，勿复用个人密码。每次重跑新建 profile 或显式保留用于恢复的同一 profile，报告注明初始游标。
+
+1. 终端乙连接 9102，执行 register bob_lab，再 login bob_lab，记下 uid 和 node，执行 status。终端甲通过 9101 同样创建 alice_lab。M07 以前两人都连 9101。
+2. 在甲执行 dm <乙的实际uid> 你好。M05 先检查返回的 cid 与 mid 并查数据库。M06 开始在乙执行 sync 20、history，观察一条收到的消息和 seq。
+3. 甲执行 retry <原cid>，用原目标原文重试。检查 mid 相同，乙再次 sync 仍仅一条。用单独的测试夹具发送同键不同正文，预期冲突，旧正文保持。
+4. 关闭乙客户端，甲发三条不同 cid 再让乙用同一 profile 重登。执行 history 与 status，记录初始游标加三。重复同步不能增加行。换一个空 profile 登录乙，验证能拉到历史。
+5. M08 运行 friend-request <uid>、friend-accept <uid>、friends，未获请求时尝试接受应失败。M09 运行 group-create lab、group-join <gid>、group-send <gid> hello，增加第三名成员并模拟离线。
+6. 每轮保留测试时间、候选提交、脱敏客户端输出、数据库核对和失败日志。只停止项目自己的容器，保留卷，禁止用清空数据库掩盖重复记录。
+
+## 失败定位
+
+|看到什么|先核对|再核对|
+|---|---|---|
+|没有 STORED|cid 是否已存在，租约是否耗尽|提交结果未知、会话失效、回包是否被关闭路径丢弃|
+|有 STORED，乙收不到|inbox 有无乙的记录、seq 与本地 after|登录代次、定时同步、PAGE 截断与本地提交。Redis 只影响速度|
+|收到两次提示|两次 SYNC 后 SQLite 有几行|先区别重复提示、重复网络页与重复持久记录|
+|重连后少一条|是否错误地用 mid 作游标|按 uid 查看 seq 连续性，查客户端落地是否与进度同事务|
+|进程停不下来|在途操作、连接和 work guard|Redis 接收取消、数据库池状态、线程 join 顺序|
+
+验收时先照文档操作一次，任何必须口头解释的步骤都反馈给 Codex 修改。测试写到 [模板](template.md)，评审者不能代填本人观察。

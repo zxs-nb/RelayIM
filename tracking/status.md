@@ -1,0 +1,18 @@
+# 模块进度
+
+状态依次为 READY、BUILDING、REVIEW、REWORK、VERIFY、DONE。尚未解锁填 WAIT，受阻填 BLOCKED。只允许一个活跃模块。每轮交接补基线、候选版本、报告路径与阻塞项。初始无实现提交。
+
+|模块|状态|基线与候选|证据或阻塞|
+|---|---|---|---|
+|M00|READY|—|—|
+|M01|WAIT|—|—|
+|M02|WAIT|—|—|
+|M03|WAIT|—|—|
+|M04|WAIT|—|—|
+|M05|WAIT|—|—|
+|M06|WAIT|—|—|
+|M07|WAIT|—|—|
+|M08|WAIT|—|—|
+|M09|WAIT|—|—|
+|M10|WAIT|—|—|
+|M11|WAIT|—|—|

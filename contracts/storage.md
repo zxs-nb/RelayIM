@@ -1,0 +1,55 @@
+# 05　数据契约与事务验收
+
+## MySQL 8.4 / InnoDB
+
+以下为迁移输入。M03 建迁移机制，M04 建账号及头行，M05 建消息和收件箱，M08 与 M09 分别建好友与群表。每个模块只添加当前所需表，用空库安装和从前一版本升级两条路径检查。首版不做物理删除。索引名应能出现在错误诊断和 EXPLAIN 证据中。
+
+|表|关键列与约束|访问模式|
+|---|---|---|
+|users|uid BIGINT 正自增主键，name VARCHAR(32) ASCII 二进制排序唯一，pass_hash VARBINARY(255)，created_at DATETIME(6)|按名登录，哈希只由认证服务读取|
+|inbox_head|uid 主外键指向 users，last_seq BIGINT 非负默认 0|注册同事务插入；写消息按 uid 锁单行|
+|messages|mid BIGINT 自增主键，sender_id 外键，cid BINARY(16)，kind、target_id、body VARBINARY(4096)、created_at，唯一 (sender_id,cid)|cid 按 UUID 规范字节序存，比较完整业务载荷。多态 target 由事务校验|
+|inbox|uid、seq、mid 均为 BIGINT，主键 (uid,seq)，唯一 (uid,mid)，另有 mid 索引；uid 和 mid 分别有外键|按 uid 做范围扫描，再按主键查正文|
+|friendships|lo、hi 组成主键，lo 小于 hi；requested_by 为二者之一，state，索引 (hi,lo)，用户外键|双向只存一行，按两段索引分支查询，合并排序后取 limit+1|
+|chat_groups|gid 主键，owner_id 外键、create_cid、name、created_at，唯一 (owner_id,create_cid)|同键重试核对群名，锁群行以序列化成员变更|
+|group_members|主键 (gid,uid)，索引 (uid,gid)，群与用户外键|在群行锁保护下计数、加入与读成员。上限包含创建者|
+
+所有业务必填列非空。时间统一 UTC，只作展示。查询与写入都用绑定参数，SQL 结构由代码白名单决定。建议在租约上显式设定事务隔离 READ COMMITTED 并验证，读取群成员使用锁定的当前数据；禁止将未经重置的会话设置传给下一个租户。主库读取避免复制滞后干扰实验。不要以应用层先查后写代替唯一约束。
+
+## 关键 SQL 形状
+
+```sql
+SELECT last_seq FROM inbox_head WHERE uid = ? FOR UPDATE;
+UPDATE inbox_head SET last_seq = last_seq + 1 WHERE uid = ?;
+INSERT INTO inbox(uid, seq, mid) VALUES (?, ?, ?);
+
+SELECT i.seq,m.mid,m.sender_id,m.kind,m.target_id,m.body
+FROM inbox AS i JOIN messages AS m ON m.mid = i.mid
+WHERE i.uid = ? AND i.seq > ?
+ORDER BY i.seq LIMIT ?;
+```
+
+上面前三条在同一事务中执行，seq 绑定已锁定旧值加一。检查每次更新的行数，溢出主动失败。最后一条为独立分页查询。查询分页使用实际返回的最后 seq；不得用页号乘页长。锁定读与提交状态机见 [可靠性设计](../docs/03-delivery.md)。
+
+## 自测时的只读核对
+
+在专用空测试库中替换下面的账号、键。每轮使用全新测试账号或记录起始 seq。固定键只用于独立样例。
+
+```sql
+SET @sender = 1, @receiver = 2;
+SET @cid = UUID_TO_BIN('12345678-1234-4234-9234-123456789abc');
+SELECT COUNT(*) AS message_count, MIN(mid) AS mid
+FROM messages WHERE sender_id=@sender AND cid=@cid;
+SELECT i.uid, COUNT(*) AS copies, MIN(i.seq), MAX(i.seq)
+FROM messages m JOIN inbox i ON i.mid=m.mid
+WHERE m.sender_id=@sender AND m.cid=@cid GROUP BY i.uid;
+SELECT h.uid,h.last_seq,COUNT(i.seq) AS n,COALESCE(MAX(i.seq),0) AS max_seq
+FROM inbox_head h LEFT JOIN inbox i ON h.uid=i.uid
+WHERE h.uid=@receiver GROUP BY h.uid,h.last_seq;
+```
+
+私聊首两条预期为一条消息、目标一份。群发第二条每名目标各一份，发送者零份。无历史清理时第三条 last_seq、n、max_seq 相等；同时检查序号从 1 开始。大库上把核对限定在测试账户。故障报告附上事务隔离、innodb_flush_log_at_trx_commit、是否开启 binlog 和 sync_binlog 的实际值，单实例实测无法证明磁盘损坏后可恢复。
+
+## 本地库
+
+每个测试设备独立 SQLite 路径。pending(account,cid,kind,target,body,state,mid) 主键 (account,cid)。received(account,seq,mid,body,...) 主键 (account,seq) 且唯一 (account,mid)。progress(account,last_seq) 按账号唯一。发送前写 pending，收到 STORED 验证键再更新该行。收到 PAGE 时开启本地事务，验证连续性并逐项写入，再更新 progress，统一提交。禁止在本地库保存口令。设备重装从零拉取收到的历史。

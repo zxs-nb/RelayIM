@@ -1,0 +1,49 @@
+# 04　协议 v1
+
+## 帧与错误
+
+固定 4 字节无符号大端正文长度，紧随 1 至 65536 字节 UTF-8 JSON 对象。长度只计算编码后的正文。0、65537 及更大长度直接断开，禁止按非法长度分配。头体只收一部分时继续等待，超时或 EOF 则丢残帧。JSON 无法解析、根类型错误、非法 UTF-8、超深嵌套（上限 16）关闭。合法 JSON 但字段非法时用 ERROR 回应，连接可继续。拒绝重复成员名，若 DOM 默认覆盖，先用解析事件检查；计数与深度均需上限。
+
+每个请求含 v=1、type、rid。rid 为 1 至 64 个 ASCII 字母、数字、下划线或短横线；每次尝试唯一。所有响应回显 v 与 rid，异步提示没有 rid。命令字段白名单，拒绝自行指定 sender_id 与 uid 伪装身份。数值 ID、seq、after、next 均使用十进制字符串，无前导零，只有游标允许 "0"，上限为有符号 64 位最大值。limit 是 JSON 整数。cid 为小写标准 UUID v4 字符串。正文 text 长 1 至 4096 UTF-8 字节，不做隐式 trim 或归一化。
+
+|引入|请求与额外字段|响应与必要字段|
+|---|---|---|
+|M02|PING|PONG，原 rid|
+|M04|REGISTER(name,password)|REGISTERED(uid)，成功后仍需 LOGIN|
+|M04|LOGIN(name,password)|LOGGED_IN(uid,node)，每连接只登录一次；退出即断开|
+|M05|SEND_DM(cid,to,text)|STORED(cid,mid)，允许向任意已注册的其他用户发，禁止自发|
+|M06|SYNC(after,limit)|PAGE(items,next,more)，账号只来自会话；limit 1 至 50，next 等于最后 seq，空页等于 after|
+|M06|服务端本机提示|CHANGED，无正文，收到即尝试同步|
+|M07|跨节点提示|同 CHANGED，不改变网络协议|
+|M08|FRIEND_REQUEST(to)、FRIEND_ACCEPT(peer)、FRIEND_LIST(after,limit)|FRIEND_STATE(peer,state)，state 为 pending 或 accepted；FRIENDS(items,next,more)，按对方 uid 升序分页，items 含 peer、state、direction，direction 为 in、out 或 both|
+|M09|CREATE_GROUP(cid,name)、JOIN_GROUP(gid)|GROUP(gid)，创建或加入后返回，创建者自动入群；实验群开放加入|
+|M09|SEND_GROUP(cid,gid,text)|STORED(cid,mid)，只发给发出时其他成员，群里只有自己返回 EMPTY_GROUP|
+
+账号 name 用 3 至 32 字节小写 ASCII 字母、数字、下划线。password 为 12 至 128 字节测试口令，客户端交互输入，服务端只保存哈希。群名 1 至 64 UTF-8 字节。未登录仅允许 PING、REGISTER、LOGIN。M04 之后必须检查认证状态和权限。CREATE_GROUP 的 cid 与发送消息分属不同键空间。
+
+PAGE 每项含 seq、mid、from、kind、target、text，kind 取 dm 或 group。target 为对方收件人 uid 或群 gid。按 seq 升序，读取 limit+1 行或用等价查询判断 more。逐项按实际序列化字节预算截断并将 more 设为 true，预留头尾元数据。合法单条正文即使全部转义也必须装得下，禁止返回空页且 more=true。FRIENDS 也遵循分页预算。
+
+```json
+{"v":1,"type":"SEND_DM","rid":"r1","cid":"12345678-1234-4234-9234-123456789abc","to":"2","text":"晚上一起调试"}
+```
+
+```json
+{"v":1,"type":"STORED","rid":"r1","cid":"12345678-1234-4234-9234-123456789abc","mid":"41"}
+```
+
+```json
+{"v":1,"type":"PAGE","rid":"r2","items":[{"seq":"1","mid":"41","from":"1","kind":"dm","target":"2","text":"晚上一起调试"}],"next":"1","more":false}
+```
+
+## 错误分类
+
+ERROR 携带 code 和 retryable，不回传 SQL、堆栈或密码。示例见 [线样本](../examples/frames.jsonl)。缺少有效 rid 时关闭。协议版本未知时可回 UNSUPPORTED_VERSION 后关闭。
+
+|code|处理|
+|---|---|
+|BAD_REQUEST、UNSUPPORTED_VERSION、NOT_FOUND、FORBIDDEN、EMPTY_GROUP、GROUP_FULL|修正请求或权限，禁止盲重试|
+|AUTH_REQUIRED、AUTH_FAILED、ALREADY_LOGGED_IN、NAME_TAKEN|先处理身份问题；登录失败统一提示|
+|IDEMPOTENCY_CONFLICT|同键内容不同，检查待发记录，禁止自动换键重复发送|
+|BUSY、TEMPORARY、UNKNOWN|退避重试；变更命令必须保留原业务键。UNKNOWN 表示结果尚未确定|
+
+REGISTER 若丢回复，尝试用原凭据登录确认，禁止把 NAME_TAKEN 当成成功。好友申请、通过和加入群按期望状态幂等。M00 不要求上述命令全部编译，每个模块仅注册本阶段及以前已交付类型。

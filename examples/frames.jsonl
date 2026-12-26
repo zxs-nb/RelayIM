@@ -1,0 +1,8 @@
+{"v":1,"type":"PING","rid":"p1"}
+{"v":1,"type":"PONG","rid":"p1"}
+{"v":1,"type":"SEND_DM","rid":"r1","cid":"12345678-1234-4234-9234-123456789abc","to":"2","text":"晚上一起调试"}
+{"v":1,"type":"STORED","rid":"r1","cid":"12345678-1234-4234-9234-123456789abc","mid":"41"}
+{"v":1,"type":"CHANGED"}
+{"v":1,"type":"SYNC","rid":"r2","after":"0","limit":20}
+{"v":1,"type":"PAGE","rid":"r2","items":[{"seq":"1","mid":"41","from":"1","kind":"dm","target":"2","text":"晚上一起调试"}],"next":"1","more":false}
+{"v":1,"type":"ERROR","rid":"r3","code":"IDEMPOTENCY_CONFLICT","retryable":false}

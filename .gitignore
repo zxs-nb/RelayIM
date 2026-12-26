@@ -1,0 +1,13 @@
+build/
+out/
+.env
+.env.*
+!.env.example
+*.local.*
+*.pem
+*.key
+*.sqlite*
+__pycache__/
+*.pyc
+artifacts/
+.cache/
