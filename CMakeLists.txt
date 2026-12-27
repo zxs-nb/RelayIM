@@ -73,3 +73,29 @@ add_test(NAME wire_self_test COMMAND Python3::Interpreter -B tools/wire.py --sel
 set_tests_properties(check_plan plan_tests delivery_model wire_self_test PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS plan TIMEOUT 30)
 set_tests_properties(plan_tests PROPERTIES FAIL_REGULAR_EXPRESSION "Ran 0 tests")
+
+add_library(relayim_protocol STATIC
+    src/protocol/frame_codec.cpp
+    src/protocol/command_parser.cpp)
+target_include_directories(relayim_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(relayim_protocol PUBLIC cxx_std_17)
+target_link_libraries(relayim_protocol PRIVATE Boost::json)
+
+add_executable(protocol_tests tests/protocol/protocol_tests.cpp)
+target_link_libraries(protocol_tests PRIVATE relayim_protocol Boost::unit_test_framework)
+
+foreach(target IN ITEMS relayim_protocol protocol_tests)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    if(NOT RELAYIM_SANITIZER STREQUAL "none")
+        target_compile_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+    endif()
+endforeach()
+if(NOT RELAYIM_SANITIZER STREQUAL "none")
+    target_link_options(protocol_tests PRIVATE -fsanitize=${RELAYIM_SANITIZER})
+endif()
+
+foreach(suite IN ITEMS frame command demo)
+    add_test(NAME protocol_${suite}
+        COMMAND protocol_tests --run_test=${suite} --log_level=test_suite --color_output=no)
+    set_tests_properties(protocol_${suite} PROPERTIES LABELS M01 TIMEOUT 90)
+endforeach()

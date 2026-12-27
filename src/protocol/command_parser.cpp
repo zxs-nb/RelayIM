@@ -1,0 +1,146 @@
+#include "protocol/command_parser.hpp"
+
+#include "protocol/frame_codec.hpp"
+
+#include <boost/json/basic_parser_impl.hpp>
+#include <boost/json/parse.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace relayim::protocol {
+namespace {
+
+namespace json = boost::json;
+using boost::system::error_code;
+
+// 按对象分别保存解码后的键。Boost.JSON 在 DOM 中会合并同名键。
+struct UniqueKeys {
+    static constexpr std::size_t max_array_size = FrameCodec::max_body_size / 2;
+    static constexpr std::size_t max_object_size = FrameCodec::max_body_size / 3;
+    static constexpr std::size_t max_string_size = FrameCodec::max_body_size;
+    static constexpr std::size_t max_key_size = FrameCodec::max_body_size;
+
+    bool duplicate = false;
+
+    bool on_object_begin(error_code&)
+    {
+        objects_.emplace_back();
+        return true;
+    }
+
+    bool on_object_end(std::size_t, error_code&)
+    {
+        objects_.pop_back();
+        return true;
+    }
+
+    bool on_key_part(json::string_view part, std::size_t, error_code&)
+    {
+        if (!part.empty()) {
+            key_.append(part.data(), part.size());
+        }
+        return true;
+    }
+
+    bool on_key(json::string_view part, std::size_t size, error_code& ec)
+    {
+        on_key_part(part, size, ec);
+        if (!objects_.back().insert(std::exchange(key_, {})).second) {
+            duplicate = true;
+            ec = json::error::syntax;
+            return false;
+        }
+        return true;
+    }
+
+    bool on_document_begin(error_code&) { return true; }
+    bool on_document_end(error_code&) { return true; }
+    bool on_array_begin(error_code&) { return true; }
+    bool on_array_end(std::size_t, error_code&) { return true; }
+    bool on_string_part(json::string_view, std::size_t, error_code&) { return true; }
+    bool on_string(json::string_view, std::size_t, error_code&) { return true; }
+    bool on_number_part(json::string_view, error_code&) { return true; }
+    bool on_int64(std::int64_t, json::string_view, error_code&) { return true; }
+    bool on_uint64(std::uint64_t, json::string_view, error_code&) { return true; }
+    bool on_double(double, json::string_view, error_code&) { return true; }
+    bool on_bool(bool, error_code&) { return true; }
+    bool on_null(error_code&) { return true; }
+    bool on_comment_part(json::string_view, error_code&) { return true; }
+    bool on_comment(json::string_view, error_code&) { return true; }
+
+private:
+    std::vector<std::set<std::string>> objects_;
+    std::string key_;
+};
+
+bool valid_rid(json::string_view rid) noexcept
+{
+    return !rid.empty() && rid.size() <= 64 &&
+        std::all_of(rid.begin(), rid.end(), [](unsigned char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '_' || c == '-';
+        });
+}
+
+CommandResult parse_envelope(const json::object& object)
+{
+    const auto* field = object.if_contains("rid");
+    const auto* rid = field ? field->if_string() : nullptr;
+    if (!rid || !valid_rid(*rid)) {
+        return CommandError{CommandErrorCode::invalid_rid, std::nullopt};
+    }
+    std::string request_id(rid->data(), rid->size());
+    const auto* version = object.if_contains("v");
+    if (!version || (!version->is_int64() && !version->is_uint64())) {
+        return CommandError{CommandErrorCode::bad_request, std::move(request_id)};
+    }
+    if (!(version->is_int64() ? version->as_int64() == 1 : version->as_uint64() == 1)) {
+        return CommandError{CommandErrorCode::unsupported_version, std::move(request_id)};
+    }
+    const auto* field_type = object.if_contains("type");
+    const auto* type = field_type ? field_type->if_string() : nullptr;
+    if (!type || *type != "PING" || object.size() != 3) {
+        return CommandError{CommandErrorCode::bad_request, std::move(request_id)};
+    }
+    return Ping{std::move(request_id)};
+}
+
+} // namespace
+
+CommandResult CommandParser::parse(std::string_view body)
+{
+    if (body.empty() || body.size() > FrameCodec::max_body_size) {
+        return CommandError{CommandErrorCode::invalid_json, std::nullopt};
+    }
+
+    json::parse_options options;
+    options.max_depth = 16;
+    error_code ec;
+    {
+        json::basic_parser<UniqueKeys> validator(options);
+        validator.write_some(false, body.data(), body.size(), ec);
+        if (ec || !validator.done()) {
+            return CommandError{
+                validator.handler().duplicate ? CommandErrorCode::duplicate_key : CommandErrorCode::invalid_json,
+                std::nullopt
+            };
+        }
+    }
+
+    // parse 校验整个正文，允许尾部 JSON 空白，拒绝第二个值。
+    const auto value = json::parse({body.data(), body.size()}, ec, {}, options);
+    if (ec) {
+        return CommandError{CommandErrorCode::invalid_json, std::nullopt};
+    }
+    const auto* object = value.if_object();
+    if (!object) {
+        return CommandError{CommandErrorCode::invalid_root, std::nullopt};
+    }
+    return parse_envelope(*object);
+}
+
+} // namespace relayim::protocol

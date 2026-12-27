@@ -17,12 +17,12 @@ python3 -m unittest discover -s tests/plan -v
 
 CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版本。表中 cmake/ctest 命令均在临时 PATH 子 Shell 中执行，或使用绝对路径。
 
-**M00 已提供[实际手册](M00.md)，其余入口随对应模块实现后使用。** Codex 交接时将规划命令替换为已跑通的真实命令。手动动作按任务卡编号 Mxx-B 记录。无法运行的命令不得作为通过依据。
+**M00 和 M01 已提供实际手册。** 后续入口随对应模块交付启用。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
 
 |引入|应提供的入口|应观察的结果|
 |---|---|---|
 |M00|cmake --preset debug → cmake --build --preset debug --parallel 1 → ctest --preset debug -L M00 --no-tests=error → ctest --preset debug --no-tests=error|看 BOOST_VERSION=109200、标签 3 项和全量 7 项。受限终端按手册复跑|
-|M01 起|ctest --preset debug -L M01 --no-tests=error --output-on-failure，按模块替换标签|本模块通过后再跑全量，零用例视为失败|
+|[M01](M01.md)|ctest --preset debug -L M01 --no-tests=error --output-on-failure，再跑全量 CTest|标签 3 项、全量 10 项。分片 Demo 输出 2、2、3|
 |M02|启动本机 9101 测试服务，再跑 python3 tools/wire.py --port 9101|连接分片发送两个 PING，按顺序获得两个 PONG；非法帧连接关闭|
 |M03|docker compose -p relayim_lab -f deploy/lab.yml up -d mysql|独立数据库就绪，测试用户权限最小。测试实例只绑定回环|
 |M04 起|python3 clients/cli/main.py --port 9101 --profile alice|交互输入口令，打印节点、账号、rid 和处理结果，命令行历史无口令|
