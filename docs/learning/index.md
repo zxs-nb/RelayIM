@@ -7,12 +7,13 @@
 |模块|PASS 候选（完整哈希）|审核报告|学习文档|面试资料|
 |---|---|---|---|---|
 |M00|`506810554c2262e7a82e97b040cca39fc46945d5`|[M00-r1.md](../review/M00-r1.md)|[M00 技术文档](M00.md)|[M00 面试资料](M00-interview.md)|
+|M01|`9abb886130e47257eab695a9e718894089839665`|[M01-r1.md](../review/M01-r1.md)|[M01 技术文档](M01.md)|[M01 面试资料](M01-interview.md)|
 
 以下是全部模块的预习检索入口（除上表外其余模块尚未完成实际复盘）。
 
 |主题|问题跨度|入口|
 |---|---|---|
-|构建、ABI、协议|头文件和库、字节序、短读|[M00 任务卡](../modules/M00.md)、[M00 技术](M00.md)、[M00 面试](M00-interview.md)、[M01](../modules/M01.md)|
+|构建、ABI、协议|头文件和库、字节序、短读|[M00 任务卡](../modules/M00.md)、[M00 技术](M00.md)、[M00 面试](M00-interview.md)、[M01 任务卡](../modules/M01.md)、[M01 技术](M01.md)、[M01 面试](M01-interview.md)|
 |Asio|读写链、strand、对象所有权、限额|[M02](../modules/M02.md)、[组件](../02-architecture.md)|
 |数据库与身份|池、事务、锁、密码计算与会话代次|[M03](../modules/M03.md)、[M04](../modules/M04.md)|
 |投递|确认边界、重试、序号与分页|[M05](../modules/M05.md)、[M06](../modules/M06.md)、[示范笔记](example.md)|
