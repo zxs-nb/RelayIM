@@ -7,8 +7,8 @@
 |M00|DONE|基线 `d0e8df1c643a4e3ae55d1461614c6e68b32fd0c6`，r1 `506810554c2262e7a82e97b040cca39fc46945d5`|[agy r1 PASS](../docs/review/M00-r1.md) · [本人复测与放行](../docs/testing/M00.md) · [本人原答](../docs/learning/M00-personal.md) · [技术文档](../docs/learning/M00.md) · [面试资料](../docs/learning/M00-interview.md) · 2026-12-27 验收通过，M00 3/3、全量 7/7、退出 0 · 默认 TSan 运行受限 · 归档 `f34fcf1` 已集成至 `main`|
 |M01|DONE|基线 `f34fcf13084fc36b3c5f975d7c60636cf360c17d`，r1 `9abb886130e47257eab695a9e718894089839665`|[开发交接](../docs/review/M01-handoff.md) · [agy r1 PASS](../docs/review/M01-r1.md) · [本人复测与放行](../docs/testing/M01.md#本人记录) · [个人笔记](../docs/learning/M01-personal.md) · [技术文档](../docs/learning/M01.md) · [面试资料](../docs/learning/M01-interview.md) · 2026-12-27 本人完成 M01-B 并明确放行 · Codex 受托复跑 M01 3/3、隔离全量 10/10，均退出 0 · 默认 TSan 运行受限 · 归档 `5fe3241` 已集成至 `main`|
 |M02|DONE|基线 `5fe3241aa3ec34b295f241da2c5a612014dacc78`，r1 `d20d0e3fe7fe9c235a911e7553ce81259417c6f1`|[开发交接](../docs/review/M02-handoff.md) · [agy r1 PASS](../docs/review/M02-r1.md) · [本人复测与放行](../docs/testing/M02.md#本人记录) · [个人笔记](../docs/learning/M02-personal.md) · [技术文档](../docs/learning/M02.md) · [面试资料](../docs/learning/M02-interview.md) · 2026-12-27 本人确认 M02-B 亲测通过并明确放行 · [Codex 受托复测](../docs/testing/M02.md#codex-受托复测)四预设 M02 3/3、全量 13/13，TSan 使用进程级诊断 · 归档 `4803022` 已集成至 `main`|
-|M03|REVIEW|基线 `4803022aa253d0df1286c9a6d94c97d39aaaccb1`，r1 待本人提交|[开发交接](../docs/review/M03-handoff.md) · [手测与实测](../docs/testing/M03.md) · 2026-12-28 MySQL 8.4.13，Debug/Release/ASan 及进程级诊断 TSan 均为 M03 4/4、全量 17/17 · 双终端核对提交 1、回滚 0 · 待切换 agy|
-|M04|WAIT|—|—|
+|M03|DONE|基线 `4803022aa253d0df1286c9a6d94c97d39aaaccb1`，r1 `c2e0b6581dfc3befd898ae6cf238eacf9bf12aad`|[开发交接](../docs/review/M03-handoff.md) · [agy r1 PASS](../docs/review/M03-r1.md) · [本人复测与放行](../docs/testing/M03.md#本人记录) · [个人笔记](../docs/learning/M03-personal.md) · [技术文档](../docs/learning/M03.md) · [面试资料](../docs/learning/M03-interview.md) · 2026-12-28 本人确认 M03-B 并明确放行 · MySQL 8.4.13 四预设 M03 4/4、全量 17/17（TSan 使用进程级诊断） · 待提交归档并集成|
+|M04|READY|待从集成 M03 后的最新 `main` 建分支并记录基线|仅排队，等待本人合并 M03 并从最新 `main` 创建 `feat/m04-auth`|
 |M05|WAIT|—|—|
 |M06|WAIT|—|—|
 |M07|WAIT|—|—|
