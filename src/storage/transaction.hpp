@@ -1,0 +1,66 @@
+#pragma once
+
+#include "storage/mysql_runtime.hpp"
+#include <boost/asio/cancel_at.hpp>
+#include <boost/mysql/field.hpp>
+#include <boost/mysql/results.hpp>
+#include <boost/mysql/with_params.hpp>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace relayim::storage {
+
+// SQL 结构由调用方代码提供，参数复制为拥有值的 field。
+// 仅用于事务安全的 DML/查询。调用方禁止 DDL、会话设置和事务控制语句。
+class Statement {
+public:
+    using Handler = std::function<void(boost::system::error_code)>;
+
+    template <class... Args>
+    static Statement bind(boost::mysql::constant_string_view sql, Args&&... args)
+    {
+        return Statement([sql = std::string(sql.get()),
+                          fields = std::make_tuple(boost::mysql::field(std::forward<Args>(args))...)](
+            boost::mysql::any_connection& connection, boost::mysql::results& result,
+            Clock::time_point deadline, Handler done) {
+            std::apply([&](const auto&... field) {
+                connection.async_execute(boost::mysql::with_params(boost::mysql::runtime(sql), boost::mysql::field_view(field)...),
+                                         result, boost::asio::cancel_at(deadline, std::move(done)));
+            }, fields);
+        });
+    }
+
+    void execute(boost::mysql::any_connection& connection, boost::mysql::results& result,
+                 Clock::time_point deadline, Handler done) const
+    {
+        execute_(connection, result, deadline, std::move(done));
+    }
+
+private:
+    using Execute = std::function<void(boost::mysql::any_connection&, boost::mysql::results&,
+                                      Clock::time_point, Handler)>;
+    explicit Statement(Execute execute) : execute_(std::move(execute)) {}
+    Execute execute_;
+};
+
+enum class TxPhase { acquire, isolation, begin, statement, commit };
+
+struct TransactionResult {
+    DbError error;
+    TxPhase phase = TxPhase::acquire;
+    std::size_t statement_index = 0; // 从零起算，仅在 phase == statement 时有意义
+    bool rollback_confirmed = false;
+    boost::system::error_code rollback_error;
+    std::vector<boost::mysql::results> results; // 仅提交确认后交付
+};
+
+using TransactionHandler = std::function<void(TransactionResult)>;
+
+// false 表示租借队列已满，回调不会执行。SQL 及 COMMIT 共用一个绝对期限，
+// 从租借成功起算。ROLLBACK 另有独立的清理期限。
+bool async_transaction(MySqlRuntime& runtime, Clock::time_point acquire_deadline,
+                       Clock::duration sql_timeout, std::vector<Statement> statements,
+                       TransactionHandler handler);
+
+} // namespace relayim::storage

@@ -121,3 +121,42 @@ add_test(NAME network_session COMMAND session_tests --log_level=test_suite --col
 add_test(NAME network_tcp COMMAND Python3::Interpreter -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/net/tcp_tests.py" $<TARGET_FILE:relay-server>)
 set_tests_properties(network_timer network_session network_tcp PROPERTIES LABELS M02 TIMEOUT 60)
+
+add_library(relayim_storage STATIC
+    src/storage/mysql_runtime.cpp
+    src/storage/transaction.cpp
+    src/storage/migrations.cpp)
+target_include_directories(relayim_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(relayim_storage PUBLIC cxx_std_17)
+target_link_libraries(relayim_storage PUBLIC
+    Boost::asio Boost::mysql Boost::charconv Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+set_target_properties(relayim_storage PROPERTIES CXX_EXTENSIONS NO)
+target_compile_options(relayim_storage PRIVATE "$<$<CONFIG:Debug>:-g1>")
+if(NOT RELAYIM_SANITIZER STREQUAL "none")
+    target_compile_options(relayim_storage PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+    target_link_options(relayim_storage INTERFACE -fsanitize=${RELAYIM_SANITIZER})
+endif()
+
+add_executable(db_lock_demo tests/db/lock_demo.cpp)
+add_executable(db_migrate tests/db/migrate_main.cpp)
+add_executable(db_tests tests/db/db_tests.cpp)
+target_link_libraries(db_tests PRIVATE relayim_net)
+foreach(target IN ITEMS db_lock_demo db_migrate db_tests)
+    target_link_libraries(${target} PRIVATE relayim_storage)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS NO)
+    target_compile_options(${target} PRIVATE "$<$<CONFIG:Debug>:-g1>")
+    if(NOT RELAYIM_SANITIZER STREQUAL "none")
+        target_compile_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+    endif()
+endforeach()
+
+option(RELAYIM_TEST_MYSQL "Register integration tests requiring RelayIM MySQL Compose" OFF)
+if(RELAYIM_TEST_MYSQL)
+    add_test(NAME db_lock_demo COMMAND db_lock_demo)
+    add_test(NAME db_transaction COMMAND db_tests transaction)
+    add_test(NAME db_busy COMMAND db_tests busy)
+    add_test(NAME db_migration COMMAND db_tests migration "${CMAKE_CURRENT_SOURCE_DIR}/db/migrations")
+    set_tests_properties(db_lock_demo db_transaction db_busy db_migration PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS M03
+        RESOURCE_LOCK relayim_m03_mysql TIMEOUT 35)
+endif()
