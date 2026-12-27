@@ -8,10 +8,10 @@ using asio::ip::tcp;
 using boost::system::error_code;
 
 Listener::Listener(asio::io_context& io, unsigned short port,
-                   std::shared_ptr<SessionDirectory> directory, Limits limits)
+                   std::shared_ptr<SessionDirectory> directory, Limits limits, auth::AuthService* auth)
     : io_(io), acceptor_(asio::make_strand(io), {asio::ip::address_v4::loopback(), port}),
       retry_(acceptor_.get_executor()), port_(acceptor_.local_endpoint().port()),
-      directory_(std::move(directory)), limits_(limits)
+      directory_(std::move(directory)), limits_(limits), auth_(auth)
 {
 }
 
@@ -55,7 +55,7 @@ void Listener::admit(tcp::socket socket)
     }
     admissions_.push_back(now);
     const auto id = ++next_id_;
-    auto session = std::make_shared<Session>(std::move(socket), id, directory_, limits_);
+    auto session = std::make_shared<Session>(std::move(socket), id, directory_, limits_, Session::Writer{}, auth_);
     directory_->add(id, session);
     session->start();
 }

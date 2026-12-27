@@ -160,3 +160,47 @@ if(RELAYIM_TEST_MYSQL)
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS M03
         RESOURCE_LOCK relayim_m03_mysql TIMEOUT 35)
 endif()
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+add_library(relayim_auth STATIC src/auth/auth_service.cpp src/auth/mysql_users.cpp)
+target_link_libraries(relayim_auth PUBLIC relayim_storage PRIVATE PkgConfig::SODIUM)
+target_link_libraries(relayim_net PRIVATE relayim_auth)
+target_link_libraries(relay-server PRIVATE relayim_auth)
+
+add_executable(auth_hash_demo tests/auth/hash_demo.cpp)
+target_link_libraries(auth_hash_demo PRIVATE PkgConfig::SODIUM)
+add_executable(auth_parser tests/auth/parser_test.cpp)
+target_link_libraries(auth_parser PRIVATE relayim_protocol Boost::json)
+add_executable(auth_service tests/auth/service_test.cpp)
+target_link_libraries(auth_service PRIVATE relayim_auth relayim_net)
+
+add_executable(auth_mysql tests/auth/mysql_test.cpp)
+target_link_libraries(auth_mysql PRIVATE relayim_auth PkgConfig::SODIUM)
+add_executable(auth_session tests/auth/session_test.cpp)
+target_link_libraries(auth_session PRIVATE relayim_net relayim_auth Boost::json)
+foreach(target IN ITEMS relayim_auth auth_hash_demo auth_parser auth_service auth_mysql auth_session)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    target_compile_options(${target} PRIVATE "$<$<CONFIG:Debug>:-g1>")
+    if(NOT RELAYIM_SANITIZER STREQUAL "none")
+        target_compile_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+        target_link_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER})
+    endif()
+endforeach()
+foreach(target IN ITEMS auth_hash_demo auth_parser auth_service auth_session)
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES LABELS M04 TIMEOUT 20)
+endforeach()
+
+add_test(NAME auth_terminal COMMAND Python3::Interpreter -B tests/auth/cli_test.py)
+set_tests_properties(auth_terminal PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS M04 TIMEOUT 30)
+
+if(RELAYIM_TEST_MYSQL)
+    add_test(NAME auth_mysql COMMAND auth_mysql)
+    add_test(NAME auth_cli COMMAND Python3::Interpreter -B tests/auth/cli_test.py
+        $<TARGET_FILE:relay-server> $<TARGET_FILE:db_migrate>)
+    set_tests_properties(auth_mysql auth_cli PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS M04
+        RESOURCE_LOCK relayim_m03_mysql TIMEOUT 60)
+endif()

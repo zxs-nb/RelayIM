@@ -21,9 +21,9 @@ services:
 
 secrets:
   m03_db_password:
-    file: ../build/m03-lab/db-password
+    file: ../build/${RELAYIM_LAB_DIR:-m03-lab}/db-password
   m03_root_password:
-    file: ../build/m03-lab/root-password
+    file: ../build/${RELAYIM_LAB_DIR:-m03-lab}/root-password
 
 volumes:
   mysql_data:

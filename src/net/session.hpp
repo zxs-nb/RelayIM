@@ -10,6 +10,12 @@
 #include <functional>
 #include <string>
 
+namespace relayim::auth {
+class AuthService;
+enum class Status;
+}
+namespace relayim::protocol { struct AuthCommand; }
+
 namespace relayim::net {
 
 struct Limits {
@@ -27,7 +33,8 @@ public:
     using Writer = std::function<void(boost::asio::const_buffer, Done)>;
 
     Session(boost::asio::ip::tcp::socket socket, std::uint64_t id,
-            std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer = {});
+            std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer = {},
+            auth::AuthService* auth = nullptr);
     void start();
     // 仅表示已预留并投递，关闭竞争可能丢弃尚未入队的帧。
     bool send(std::string encoded);
@@ -45,6 +52,10 @@ private:
     void read_body();
     bool read_failed(boost::system::error_code ec);
     void respond();
+    void authenticate(protocol::AuthCommand cmd);
+    bool auth_live();
+    void auth_result(const std::string& rid, bool create, auth::Status status, std::int64_t uid);
+    void reply_body(std::string body, bool terminal = false);
     Pending reserve(std::string bytes);
     void enqueue(Pending frame);
     void write_next();
@@ -60,11 +71,13 @@ private:
     const Limits limits_;
     const std::shared_ptr<ByteBudget> budget_;
     Writer writer_;
+    auth::AuthService* const auth_; // ServerApp 持有至 run 线程全部退出
 
     // 跨线程合并关闭请求。排空期间仍允许升级成立即关闭。
     enum class Gate { accepting, draining, stopped };
     std::atomic<Gate> gate_{Gate::accepting};
     // 以下状态只在 strand 上读写。
+    std::int64_t uid_ = 0;
     State state_ = State::created;
     std::uint64_t generation_ = 0;
     protocol::FrameCodec::Header header_{};

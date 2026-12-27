@@ -1,4 +1,5 @@
 #include "net/session.hpp"
+#include "auth/auth_service.hpp"
 #include "protocol/command_parser.hpp"
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/post.hpp>
@@ -6,6 +7,8 @@
 #include <boost/asio/write.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/serialize.hpp>
+#include <poll.h>
+#include <algorithm>
 #include <utility>
 
 namespace relayim::net {
@@ -26,10 +29,11 @@ struct Session::Frame {
 };
 
 Session::Session(asio::ip::tcp::socket socket, std::uint64_t id,
-                 std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer)
+                 std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer,
+                 auth::AuthService* auth)
     : socket_(std::move(socket)), strand_(asio::make_strand(socket_.get_executor())),
       timer_(strand_), id_(id), directory_(std::move(directory)), limits_(limits),
-      budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer))
+      budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer)), auth_(auth)
 {
 }
 
@@ -95,7 +99,10 @@ void Session::read_body()
 
 void Session::respond()
 {
-    const auto cmd = protocol::CommandParser::parse(body_);
+    auto cmd = protocol::CommandParser::parse(body_);
+    std::fill(body_.begin(), body_.end(), '\0');
+    if (auto login = std::get_if<protocol::AuthCommand>(&cmd))
+        return authenticate(std::move(*login));
     boost::json::object reply{{"v", 1}};
     bool terminal = false;
     if (auto ping = std::get_if<protocol::Ping>(&cmd)) {
@@ -110,7 +117,70 @@ void Session::respond()
         reply["code"] = terminal ? "UNSUPPORTED_VERSION" : "BAD_REQUEST";
         reply["retryable"] = false;
     }
-    auto bytes = FrameCodec::encode(boost::json::serialize(reply));
+    reply_body(boost::json::serialize(reply), terminal);
+}
+
+void Session::authenticate(protocol::AuthCommand cmd)
+{
+    if (uid_ || !auth_) {
+        const auto code = uid_ ? "ALREADY_LOGGED_IN" : "TEMPORARY";
+        return reply_body(boost::json::serialize(boost::json::object{
+            {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid}, {"code", code}, {"retryable", !uid_}}));
+    }
+    // 暂停读链，timer 保活。等待期间只有本次认证可以完成或关闭会话。
+    arm(limits_.idle);
+    auto weak = weak_from_this();
+    auth_->start(cmd.create, std::move(cmd.name), std::move(cmd.password), strand_,
+        [weak] {
+            auto self = weak.lock();
+            return self && self->auth_live();
+        },
+        [weak, rid = std::move(cmd.rid), create = cmd.create](auth::Status status, std::int64_t uid) {
+            if (auto self = weak.lock()) self->auth_result(rid, create, status, uid);
+        });
+}
+
+bool Session::auth_live()
+{
+    if (state_ != State::open || gate_ != Gate::accepting || uid_) return false;
+    // Linux 非阻塞检查。即使下一帧已缓存，也能发现对端已发 FIN。
+    pollfd fd{socket_.native_handle(), POLLRDHUP, 0};
+    if (::poll(&fd, 1, 0) != 0) {
+        close();
+        return false;
+    }
+    return true;
+}
+
+void Session::auth_result(const std::string& rid, bool create, auth::Status status, std::int64_t uid)
+{
+    using auth::Status;
+    boost::json::object reply{{"v", 1}, {"rid", rid}};
+    if (status == Status::ok) {
+        if (!create) {
+            if (!directory_->bind_user(id_, uid)) return close();
+            uid_ = uid;
+            reply["node"] = "A";
+        }
+        reply["type"] = create ? "REGISTERED" : "LOGGED_IN";
+        reply["uid"] = std::to_string(uid);
+    } else {
+        reply["type"] = "ERROR";
+        switch (status) {
+        case Status::failed: reply["code"] = "AUTH_FAILED"; break;
+        case Status::name_taken: reply["code"] = "NAME_TAKEN"; break;
+        case Status::busy: reply["code"] = "BUSY"; break;
+        case Status::unknown: reply["code"] = "UNKNOWN"; break;
+        default: reply["code"] = "TEMPORARY"; break;
+        }
+        reply["retryable"] = status != Status::failed && status != Status::name_taken;
+    }
+    reply_body(boost::json::serialize(reply));
+}
+
+void Session::reply_body(std::string body, bool terminal)
+{
+    auto bytes = FrameCodec::encode(body);
     if (!bytes) return close();
     // 同步命令在本 strand 直接入队，防止下一次 EOF 先于回包入队。
     auto frame = reserve(std::move(*bytes));

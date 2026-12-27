@@ -11,6 +11,11 @@ struct Ping {
     std::string rid;
 };
 
+struct AuthCommand {
+    std::string rid, name, password;
+    bool create;
+};
+
 enum class CommandErrorCode {
     invalid_json,
     invalid_root,
@@ -27,7 +32,7 @@ struct CommandError {
     bool close_connection() const noexcept { return code != CommandErrorCode::bad_request; }
 };
 
-using CommandResult = std::variant<Ping, CommandError>;
+using CommandResult = std::variant<Ping, AuthCommand, CommandError>;
 
 class CommandParser {
 public:

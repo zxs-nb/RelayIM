@@ -1,4 +1,7 @@
 #include "net/listener.hpp"
+#include "app/lab.hpp"
+#include "auth/mysql_users.hpp"
+#include "storage/mysql_runtime.hpp"
 #include <boost/asio/signal_set.hpp>
 #include <charconv>
 #include <csignal>
@@ -17,6 +20,7 @@ struct Options {
     unsigned short port = 9101;
     unsigned threads = 4;
     Limits limits;
+    bool auth = false;
 };
 
 Options parse(int argc, char** argv)
@@ -34,6 +38,7 @@ Options parse(int argc, char** argv)
         }
         if (key == "--port" && value <= 65535) options.port = static_cast<unsigned short>(value);
         else if (key == "--threads" && value <= 64) options.threads = value;
+        else if (key == "--auth" && value == 1) options.auth = true;
         else if (key == "--idle-ms") limits.idle = std::chrono::milliseconds(value);
         else if (key == "--frame-ms") limits.frame = std::chrono::milliseconds(value);
         else if (key == "--drain-ms") limits.drain = std::chrono::milliseconds(value);
@@ -46,18 +51,38 @@ Options parse(int argc, char** argv)
     return options;
 }
 
+struct LabAuth {
+    static boost::mysql::pool_params params()
+    {
+        auto config = relayim::lab::pool_params();
+        config.max_size = 4;
+        return config;
+    }
+
+    explicit LabAuth(boost::asio::io_context& io) : runtime(io.get_executor(), params(), 32) {}
+
+    relayim::storage::MySqlRuntime runtime;
+    relayim::auth::MySqlUsers users{runtime};
+    relayim::auth::CpuPool cpu{2, 8};
+    relayim::auth::AuthService service{cpu, users};
+};
+
 class ServerApp {
 public:
     explicit ServerApp(const Options& options)
-        : directory_(std::make_shared<SessionDirectory>(options.limits.node_bytes)),
-          listener_(std::make_shared<Listener>(io_, options.port, directory_, options.limits)),
+        : auth_(options.auth ? std::make_unique<LabAuth>(io_) : nullptr),
+          directory_(std::make_shared<SessionDirectory>(options.limits.node_bytes)),
+          listener_(std::make_shared<Listener>(io_, options.port, directory_, options.limits,
+                                               auth_ ? &auth_->service : nullptr)),
           threads_(options.threads)
     {
     }
 
     int run() {
-        signals_.async_wait([listener = listener_](boost::system::error_code ec, int) {
-            if (!ec) listener->stop();
+        signals_.async_wait([this](boost::system::error_code ec, int) {
+            if (ec) return;
+            listener_->stop();
+            if (auth_) auth_->runtime.stop();
         });
         listener_->start();
         std::vector<std::thread> workers;
@@ -78,6 +103,7 @@ public:
         if (failure_) std::rethrow_exception(failure_);
         std::cout << "closed=" << directory_->closed() << " timeouts=" << directory_->timeouts()
                   << " rejected=" << directory_->rejected() << " overloads=" << directory_->overloads()
+                  << " logins=" << directory_->logins()
                   << " active=" << directory_->size() << " bytes=" << directory_->bytes() << '\n';
         return directory_->size() == 0 && directory_->bytes() == 0 ? 0 : 1;
     }
@@ -97,6 +123,7 @@ private:
     std::exception_ptr failure_;
     boost::asio::io_context io_;
     boost::asio::signal_set signals_{io_, SIGINT, SIGTERM};
+    std::unique_ptr<LabAuth> auth_;
     std::shared_ptr<SessionDirectory> directory_;
     std::shared_ptr<Listener> listener_;
     const unsigned threads_;

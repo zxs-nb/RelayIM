@@ -60,3 +60,9 @@ WHERE h.uid=@receiver GROUP BY h.uid,h.last_seq;
 ## 本地库
 
 每个测试设备独立 SQLite 路径。pending(account,cid,kind,target,body,state,mid) 主键 (account,cid)。received(account,seq,mid,body,...) 主键 (account,seq) 且唯一 (account,mid)。progress(account,last_seq) 按账号唯一。发送前写 pending，收到 STORED 验证键再更新该行。收到 PAGE 时开启本地事务，验证连续性并逐项写入，再更新 progress，统一提交。禁止在本地库保存口令。设备重装从零拉取收到的历史。
+
+## M04 账号迁移
+
+M03 空账本按顺序追加 `001_users.sql`、`002_inbox_head.sql`，全新安装同样先执行 000 引导。迁移完整后再启动认证。旧清单访问新账本会被拒绝，保留新清单及实验卷，不回删版本行。M03 手册中的零业务版本为该模块基线的观察值。
+
+注册在同一租约和事务内先向 users 插入账号名、libsodium 编码哈希及 UTC_TIMESTAMP(6)，再以该连接的 LAST_INSERT_ID() 插入 inbox_head，last_seq 默认 0。以第一条 INSERT 返回的自增值作为响应 uid。失败回滚可能留下自增间隙。名字冲突由 uq_users_name 裁决，只有第一条写出现重复键才映射为 NAME_TAKEN。登录按名字读取 uid 与二进制哈希，归还租约后执行校验。此版本仅产生和接受当前交互档参数，变更参数前需安排兼容读取与升级。

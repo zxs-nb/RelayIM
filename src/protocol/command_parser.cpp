@@ -103,6 +103,18 @@ CommandResult parse_envelope(const json::object& object)
     }
     const auto* field_type = object.if_contains("type");
     const auto* type = field_type ? field_type->if_string() : nullptr;
+    if (type && (*type == "REGISTER" || *type == "LOGIN") && object.size() == 5) {
+        const auto* n = object.if_contains("name");
+        const auto* p = object.if_contains("password");
+        const auto* name = n ? n->if_string() : nullptr;
+        const auto* password = p ? p->if_string() : nullptr;
+        if (name && name->size() >= 3 && name->size() <= 32 &&
+            name->find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == json::string::npos &&
+            password && password->size() >= 12 && password->size() <= 128) {
+            return AuthCommand{std::move(request_id), {name->data(), name->size()},
+                               {password->data(), password->size()}, *type == "REGISTER"};
+        }
+    }
     if (!type || *type != "PING" || object.size() != 3) {
         return CommandError{CommandErrorCode::bad_request, std::move(request_id)};
     }

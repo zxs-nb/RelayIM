@@ -37,8 +37,9 @@ public:
         : budget_(std::make_shared<ByteBudget>(bytes)) {}
 
     void add(std::uint64_t id, const std::shared_ptr<Session>& session);
+    bool bind_user(std::uint64_t id, std::int64_t uid);
     void remove(std::uint64_t id);
-    std::vector<std::weak_ptr<Session>> snapshot();
+    std::vector<std::weak_ptr<Session>> snapshot(std::int64_t uid = 0);
     std::size_t size() const;
     std::size_t bytes() const { return budget_->bytes(); }
 
@@ -47,6 +48,7 @@ public:
     void record_timeout() { ++timeouts_; }
     void record_rejection() { ++rejected_; }
     void record_overload() { ++overloads_; }
+    std::size_t logins() const { return logins_.load(); }
     std::size_t closed() const { return closed_.load(); }
     std::size_t timeouts() const { return timeouts_.load(); }
     std::size_t rejected() const { return rejected_.load(); }
@@ -54,9 +56,13 @@ public:
 
 private:
     const std::shared_ptr<ByteBudget> budget_;
-    std::atomic<std::size_t> closed_{0}, timeouts_{0}, rejected_{0}, overloads_{0};
+    std::atomic<std::size_t> logins_{0}, closed_{0}, timeouts_{0}, rejected_{0}, overloads_{0};
     mutable std::mutex mutex_;
-    std::unordered_map<std::uint64_t, std::weak_ptr<Session>> sessions_;
+    struct Entry {
+        std::weak_ptr<Session> session;
+        std::int64_t uid = 0;
+    };
+    std::unordered_map<std::uint64_t, Entry> sessions_;
 };
 
 } // namespace relayim::net

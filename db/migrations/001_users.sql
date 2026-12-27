@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS users (
+    uid BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    pass_hash VARBINARY(255) NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    UNIQUE KEY uq_users_name (name)
+) ENGINE=InnoDB
