@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 4.5)
+project(M00LinkCheck LANGUAGES CXX)
+find_package(Boost 1.92.0 EXACT CONFIG REQUIRED COMPONENTS json
+    PATHS "/opt/relay-deps/boost-1.92.0" NO_DEFAULT_PATH)
+option(LINK_JSON "Link the JSON implementation" ON)
+add_executable(json_link main.cpp)
+set_target_properties(json_link PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_link_libraries(json_link PRIVATE Boost::headers)
+if(LINK_JSON)
+    target_link_libraries(json_link PRIVATE Boost::json)
+endif()

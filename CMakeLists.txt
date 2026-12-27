@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 4.5)
+project(RelayIM LANGUAGES CXX)
+
+set(RELAYIM_BOOST_PREFIX "/opt/relay-deps/boost-1.92.0" CACHE PATH "Independent Boost prefix")
+set(RELAYIM_SANITIZER "none" CACHE STRING "none, address or thread")
+set_property(CACHE RELAYIM_SANITIZER PROPERTY STRINGS none address thread)
+
+find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(Boost 1.92.0 EXACT CONFIG REQUIRED
+    COMPONENTS asio json charconv mysql redis beast unit_test_framework
+    PATHS "${RELAYIM_BOOST_PREFIX}" NO_DEFAULT_PATH)
+
+# BoostConfig 会继续查找组件，缓存中的路径也必须来自同一安装。
+file(REAL_PATH "${RELAYIM_BOOST_PREFIX}" boost_root)
+function(check_boost_path path)
+    file(REAL_PATH "${path}" actual)
+    cmake_path(IS_PREFIX boost_root "${actual}" NORMALIZE inside)
+    if(NOT inside)
+        message(FATAL_ERROR "Boost path outside ${boost_root}: ${actual}. Use a fresh build directory.")
+    endif()
+endfunction()
+check_boost_path("${Boost_DIR}")
+check_boost_path("${Boost_INCLUDE_DIRS}/boost/version.hpp")
+get_property(imported DIRECTORY PROPERTY IMPORTED_TARGETS)
+foreach(target IN LISTS imported)
+    if(target MATCHES "^Boost::(.+)$")
+        set(component "boost_${CMAKE_MATCH_1}_DIR")
+        if(DEFINED ${component})
+            check_boost_path("${${component}}")
+        endif()
+        get_property(configs TARGET "${target}" PROPERTY IMPORTED_CONFIGURATIONS)
+        foreach(config IN LISTS configs)
+            get_target_property(library "${target}" "IMPORTED_LOCATION_${config}")
+            if(library)
+                check_boost_path("${library}")
+            endif()
+        endforeach()
+    endif()
+endforeach()
+message(STATUS "Boost ${Boost_VERSION}: ${Boost_DIR}, headers: ${Boost_INCLUDE_DIRS}")
+
+add_executable(dependency_probe
+    tests/m00/probe.cpp
+    tests/m00/mysql.cpp
+    tests/m00/redis.cpp)
+set_target_properties(dependency_probe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_link_libraries(dependency_probe PRIVATE
+    Boost::asio Boost::json Boost::charconv Boost::mysql Boost::redis Boost::beast
+    Boost::unit_test_framework Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+target_compile_options(dependency_probe PRIVATE "$<$<CONFIG:Debug>:-g1>")
+if(RELAYIM_SANITIZER MATCHES "^(address|thread)$")
+    target_compile_options(dependency_probe PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+    target_link_options(dependency_probe PRIVATE -fsanitize=${RELAYIM_SANITIZER})
+elseif(NOT RELAYIM_SANITIZER STREQUAL "none")
+    message(FATAL_ERROR "Unsupported RELAYIM_SANITIZER: ${RELAYIM_SANITIZER}")
+endif()
+
+enable_testing()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME dependency_probe COMMAND dependency_probe --log_level=test_suite --color_output=no)
+foreach(case IN ITEMS old_boost missing_link)
+    add_test(NAME ${case} COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/m00/negative.py" ${case} "${CMAKE_COMMAND}")
+endforeach()
+set_tests_properties(dependency_probe old_boost missing_link PROPERTIES LABELS M00 TIMEOUT 90)
+
+# 仅接入仓库现有的离线回归。
+add_test(NAME check_plan COMMAND Python3::Interpreter -B tools/check_plan.py)
+add_test(NAME plan_tests COMMAND Python3::Interpreter -B -m unittest discover -s tests/plan -v)
+add_test(NAME delivery_model COMMAND Python3::Interpreter -B tools/delivery_model.py)
+add_test(NAME wire_self_test COMMAND Python3::Interpreter -B tools/wire.py --self-test)
+set_tests_properties(check_plan plan_tests delivery_model wire_self_test PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS plan TIMEOUT 30)
+set_tests_properties(plan_tests PROPERTIES FAIL_REGULAR_EXPRESSION "Ran 0 tests")

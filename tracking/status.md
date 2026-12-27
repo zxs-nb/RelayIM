@@ -4,7 +4,7 @@
 
 |模块|状态|基线与候选|证据或阻塞|
 |---|---|---|---|
-|M00|READY|—|—|
+|M00|REVIEW|基线 `d0e8df1c643a4e3ae55d1461614c6e68b32fd0c6`，r1 候选待用户提交|[交接](../docs/review/M00-handoff.md) · [实测](../docs/testing/M00.md) · TSan 运行受阻，待 agy 审核 `docs/review/M00-r1.md`|
 |M01|WAIT|—|—|
 |M02|WAIT|—|—|
 |M03|WAIT|—|—|

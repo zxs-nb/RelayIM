@@ -1,0 +1,40 @@
+{
+  "version": 10,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "/usr/bin/g++",
+        "CMAKE_MAKE_PROGRAM": "/usr/local/bin/ninja",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
+        "CMAKE_BUILD_TYPE": "Debug",
+        "RELAYIM_SANITIZER": "none"
+      }
+    },
+    { "name": "debug", "inherits": "base" },
+    { "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "asan", "inherits": "base", "cacheVariables": { "RELAYIM_SANITIZER": "address" } },
+    { "name": "tsan", "inherits": "base", "cacheVariables": { "RELAYIM_SANITIZER": "thread" } }
+  ],
+  "buildPresets": [
+    { "name": "debug", "configurePreset": "debug", "jobs": 1 },
+    { "name": "release", "configurePreset": "release", "jobs": 1 },
+    { "name": "asan", "configurePreset": "asan", "jobs": 1 },
+    { "name": "tsan", "configurePreset": "tsan", "jobs": 1 }
+  ],
+  "testPresets": [
+    {
+      "name": "checks",
+      "hidden": true,
+      "output": { "outputOnFailure": true, "verbosity": "verbose" },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "debug", "inherits": "checks", "configurePreset": "debug" },
+    { "name": "release", "inherits": "checks", "configurePreset": "release" },
+    { "name": "asan", "inherits": "checks", "configurePreset": "asan" },
+    { "name": "tsan", "inherits": "checks", "configurePreset": "tsan" }
+  ]
+}
