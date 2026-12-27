@@ -5,8 +5,8 @@
 |模块|状态|基线与候选|证据或阻塞|
 |---|---|---|---|
 |M00|DONE|基线 `d0e8df1c643a4e3ae55d1461614c6e68b32fd0c6`，r1 `506810554c2262e7a82e97b040cca39fc46945d5`|[agy r1 PASS](../docs/review/M00-r1.md) · [本人复测与放行](../docs/testing/M00.md) · [本人原答](../docs/learning/M00-personal.md) · [技术文档](../docs/learning/M00.md) · [面试资料](../docs/learning/M00-interview.md) · 2026-12-27 验收通过，M00 3/3、全量 7/7、退出 0 · 默认 TSan 运行受限 · 归档 `f34fcf1` 已集成至 `main`|
-|M01|DONE|基线 `f34fcf13084fc36b3c5f975d7c60636cf360c17d`，r1 `9abb886130e47257eab695a9e718894089839665`|[开发交接](../docs/review/M01-handoff.md) · [agy r1 PASS](../docs/review/M01-r1.md) · [本人复测与放行](../docs/testing/M01.md#本人记录) · [个人笔记](../docs/learning/M01-personal.md) · [技术文档](../docs/learning/M01.md) · [面试资料](../docs/learning/M01-interview.md) · 2026-12-27 本人完成 M01-B 并明确放行 · Codex 受托复跑 M01 3/3、隔离全量 10/10，均退出 0 · 默认 TSan 运行受限 · 待提交归档并集成|
-|M02|READY|待从集成 M01 后的最新 `main` 建分支并记录基线|仅排队，等待本人合并 M01 并从最新 `main` 创建 `feat/m02-network`|
+|M01|DONE|基线 `f34fcf13084fc36b3c5f975d7c60636cf360c17d`，r1 `9abb886130e47257eab695a9e718894089839665`|[开发交接](../docs/review/M01-handoff.md) · [agy r1 PASS](../docs/review/M01-r1.md) · [本人复测与放行](../docs/testing/M01.md#本人记录) · [个人笔记](../docs/learning/M01-personal.md) · [技术文档](../docs/learning/M01.md) · [面试资料](../docs/learning/M01-interview.md) · 2026-12-27 本人完成 M01-B 并明确放行 · Codex 受托复跑 M01 3/3、隔离全量 10/10，均退出 0 · 默认 TSan 运行受限 · 归档 `5fe3241` 已集成至 `main`|
+|M02|REVIEW|基线 `5fe3241aa3ec34b295f241da2c5a612014dacc78`，r1 待用户提交|[开发交接](../docs/review/M02-handoff.md) · [手测与证据](../docs/testing/M02.md) · 四预设隔离 M02 3/3、全量 13/13，默认 TSan 地址映射受限，进程级诊断通过 · 等待提交后由 agy 审核 `docs/review/M02-r1.md`，本人未验收|
 |M03|WAIT|—|—|
 |M04|WAIT|—|—|
 |M05|WAIT|—|—|

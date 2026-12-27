@@ -1,0 +1,62 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+namespace relayim::net {
+
+class Session;
+
+class ByteBudget {
+public:
+    explicit ByteBudget(std::size_t limit) : limit_(limit) {}
+    bool reserve(std::size_t n) {
+        auto used = used_.load();
+        while (n <= limit_ - used) {
+            if (used_.compare_exchange_weak(used, used + n)) return true;
+        }
+        return false;
+    }
+    void release(std::size_t n) { used_ -= n; }
+    std::size_t bytes() const { return used_.load(); }
+
+private:
+    const std::size_t limit_;
+    std::atomic<std::size_t> used_{0};
+};
+
+// 匿名阶段只有单调递增的连接编号，不接受客户端提供的身份。
+class SessionDirectory {
+public:
+    explicit SessionDirectory(std::size_t bytes)
+        : budget_(std::make_shared<ByteBudget>(bytes)) {}
+
+    void add(std::uint64_t id, const std::shared_ptr<Session>& session);
+    void remove(std::uint64_t id);
+    std::vector<std::weak_ptr<Session>> snapshot();
+    std::size_t size() const;
+    std::size_t bytes() const { return budget_->bytes(); }
+
+    const std::shared_ptr<ByteBudget>& budget() const { return budget_; }
+
+    void record_timeout() { ++timeouts_; }
+    void record_rejection() { ++rejected_; }
+    void record_overload() { ++overloads_; }
+    std::size_t closed() const { return closed_.load(); }
+    std::size_t timeouts() const { return timeouts_.load(); }
+    std::size_t rejected() const { return rejected_.load(); }
+    std::size_t overloads() const { return overloads_.load(); }
+
+private:
+    const std::shared_ptr<ByteBudget> budget_;
+    std::atomic<std::size_t> closed_{0}, timeouts_{0}, rejected_{0}, overloads_{0};
+    mutable std::mutex mutex_;
+    std::unordered_map<std::uint64_t, std::weak_ptr<Session>> sessions_;
+};
+
+} // namespace relayim::net

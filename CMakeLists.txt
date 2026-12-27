@@ -84,18 +84,40 @@ target_link_libraries(relayim_protocol PRIVATE Boost::json)
 add_executable(protocol_tests tests/protocol/protocol_tests.cpp)
 target_link_libraries(protocol_tests PRIVATE relayim_protocol Boost::unit_test_framework)
 
-foreach(target IN ITEMS relayim_protocol protocol_tests)
-    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-    if(NOT RELAYIM_SANITIZER STREQUAL "none")
-        target_compile_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
-    endif()
-endforeach()
-if(NOT RELAYIM_SANITIZER STREQUAL "none")
-    target_link_options(protocol_tests PRIVATE -fsanitize=${RELAYIM_SANITIZER})
-endif()
-
 foreach(suite IN ITEMS frame command demo)
     add_test(NAME protocol_${suite}
         COMMAND protocol_tests --run_test=${suite} --log_level=test_suite --color_output=no)
     set_tests_properties(protocol_${suite} PROPERTIES LABELS M01 TIMEOUT 90)
 endforeach()
+
+add_library(relayim_net STATIC
+    src/net/session.cpp
+    src/net/session_directory.cpp
+    src/net/listener.cpp)
+target_link_libraries(relayim_net PUBLIC relayim_protocol Boost::asio Threads::Threads PRIVATE Boost::json)
+
+add_executable(relay-server src/app/main.cpp)
+target_link_libraries(relay-server PRIVATE relayim_net)
+
+add_executable(session_tests tests/net/session_tests.cpp)
+target_link_libraries(session_tests PRIVATE relayim_net Boost::unit_test_framework)
+add_executable(timer_demo tests/net/timer_demo.cpp)
+target_link_libraries(timer_demo PRIVATE Boost::asio Threads::Threads)
+
+foreach(target IN ITEMS relayim_protocol protocol_tests relayim_net relay-server session_tests timer_demo)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    if(NOT RELAYIM_SANITIZER STREQUAL "none")
+        target_compile_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+        target_link_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER})
+    endif()
+endforeach()
+
+foreach(target IN ITEMS relayim_net relay-server session_tests timer_demo)
+    target_compile_options(${target} PRIVATE "$<$<CONFIG:Debug>:-g1>")
+endforeach()
+
+add_test(NAME network_timer COMMAND timer_demo)
+add_test(NAME network_session COMMAND session_tests --log_level=test_suite --color_output=no)
+add_test(NAME network_tcp COMMAND Python3::Interpreter -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/net/tcp_tests.py" $<TARGET_FILE:relay-server>)
+set_tests_properties(network_timer network_session network_tcp PROPERTIES LABELS M02 TIMEOUT 60)
