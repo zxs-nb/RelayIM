@@ -4,8 +4,8 @@
 
 |模块|状态|基线与候选|证据或阻塞|
 |---|---|---|---|
-|M00|REVIEW|基线 `d0e8df1c643a4e3ae55d1461614c6e68b32fd0c6`，r1 候选待用户提交|[交接](../docs/review/M00-handoff.md) · [实测](../docs/testing/M00.md) · TSan 运行受阻，待 agy 审核 `docs/review/M00-r1.md`|
-|M01|WAIT|—|—|
+|M00|DONE|基线 `d0e8df1c643a4e3ae55d1461614c6e68b32fd0c6`，r1 `506810554c2262e7a82e97b040cca39fc46945d5`|[agy r1 PASS](../docs/review/M00-r1.md) · [本人复测与放行](../docs/testing/M00.md) · [本人原答](../docs/learning/M00-personal.md) · [技术文档](../docs/learning/M00.md) · [面试资料](../docs/learning/M00-interview.md) · 2026-12-27 验收通过，M00 3/3、全量 7/7、退出 0 · 默认 TSan 运行受限 · 待提交归档并集成|
+|M01|READY|待从集成 M00 后的最新 `main` 建分支并记录基线|排队，等待 M00 合并及本人创建 `feat/m01-protocol`|
 |M02|WAIT|—|—|
 |M03|WAIT|—|—|
 |M04|WAIT|—|—|
