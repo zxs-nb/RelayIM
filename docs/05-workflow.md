@@ -1,15 +1,15 @@
-# 08　Codex、agy 与人的交接
+# Codex、agy 与人的交接
 
-默认采用 [自动协作](06-automation.md)。下述 Git 工作树和手动传递报告的步骤仅作手工模式的备选。自动模式由控制器记录轮次、取源码快照和传递报告。
+当前采用 [桌面端协作](06-desktop.md)。Codex 与 agy 共用一个远程 Git 仓库，默认串行工作。由用户切换会话和提交候选，交接、评审意见、学习材料和进度记录留在同一仓库。
 
 ## 单模块工作流
 
 |阶段|负责人|输入|输出与停止条件|
 |---|---|---|---|
 |READY → BUILDING|Codex|任务卡、进度、前一模块证据|写验收条件和排除项，建立一个失败用例。若缺依赖，保留探针与报错|
-|BUILDING → REVIEW|Codex|当前模块的最小改动|编译、回归、手测演练、知识笔记、交接摘要。记录基线和候选代码快照|
-|REVIEW|agy|同一候选快照、契约、测试报告|独立读代码和复现，先给发现与证据，再给裁决。输出纯报告|
-|REWORK|Codex|带编号的评审发现|先重现再最小修复，补回归，列逐条答复，产生新候选交 agy 复核|
+|BUILDING → REVIEW|Codex，用户提交|当前模块的最小改动|编译、回归、手测演练、知识笔记、交接摘要。用户提交候选后 agy 读取 HEAD|
+|REVIEW|agy|已提交的同一候选、契约、测试报告|独立读代码和复现，先给发现与证据，再给裁决。只新增本轮审核报告|
+|REVIEW → REWORK → REVIEW|Codex，用户提交|带编号的评审发现|先重现再最小修复，补回归，列逐条答复，形成新候选提交给 agy 复核|
 |VERIFY|用户|通过审核的候选与手册|亲自复测，记录观察和口述。失败回 REWORK，成功明确放行|
 |DONE|Codex 整理，用户确认|最终评审和用户反馈|归档、更新进度与知识库链接。下一模块另起任务|
 
@@ -17,29 +17,65 @@
 
 ## 文件交接
 
-每轮以 Mxx 代称当前编号。Codex 创建以下目录与材料，按真实状态填写。版本不自我引用，候选提交完成后在外部交接或后续纯文档提交记录其哈希。
+每轮以 Mxx 代称当前编号。Codex 创建以下材料，按真实状态填写。每个模块开始时记录当时的完整 HEAD 作为模块基线，后续返工仍使用同一基线。不要用 main 对应的初始项目提交代替后续模块基线。候选哈希在用户提交后由 agy 读取并写进独立审核报告，避免自引用。
 
 - docs/testing/Mxx.md　本人可照做的手册，复制 [验收表](testing/template.md) 补实。
-- docs/review/Mxx-handoff.md　变更清单、范围、入口、关键不变量、未测项、构建命令、测试摘要与复现步骤。
-- docs/review/Mxx-r1.md　agy 返回的报告由 Codex 原样归档，后续为 r2 等。修复说明附在单独的回复段，保留争议与复核。
+- docs/review/Mxx-handoff.md　使用 [交接模板](review/handoff-template.md)，记录模块起始基线、轮次、变更清单、范围、入口、关键不变量、未测项、构建命令、测试摘要与复现步骤。
+- docs/review/Mxx-r1.md　agy 新建的原始审核报告，后续为 r2 等。Codex 不修改原报告，回复另写 docs/review/Mxx-r1-reply.md，记录每项修复、证据及争议。
 - docs/learning/Mxx.md　按 [模板](learning/template.md) 写源码调用、设计、八股、问答、手写练习与个人待答。更新知识索引。
 - tracking/status.md　同一时间一个活跃模块。记录最终候选版本、报告和用户复测日期。代码、配置、协议或测试变化后原审核结论不能自动沿用。
 - artifacts/Mxx/　本地脱敏日志、基准原始数据、故障轨迹。默认忽略，需共享时在 docs 下保留可审计摘要与重跑命令。
 
-### 用两个工作树隔离
+## 默认交接步骤（同一远程目录）
 
-只有用户选择本地提交快照后才运行。以下示例假设当前模块从 main 开始且所有模块变更已提交到独立分支。不要用脏工作树的 HEAD 代替未提交变更。先检查 git status，缺少提交时由 Codex 输出补丁清单，采用同目录串行只读评审并包含未跟踪文件。
+### 开发者完成后
+
+Codex 记录完整模块基线、更新测试与知识笔记、写交接，并在 tracking/status.md 标 REVIEW，候选提交栏先写待提交。停止写入。用户在仓库根执行：
+
+```bash
+git status --short --branch
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+```
+
+检查实际差异和新文件内容，确认没有凭证、构建产物或其他模块的意外改动。确认准备送审后，用户暂存明确属于当前模块的文件。若所有状态列出的文件都属于本轮，可使用 git add -A，再核对暂存差异：
+
+```bash
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat: M00 candidate r1"
+git status --short
+git rev-parse HEAD
+```
+
+提交信息示例按实际模块和轮次替换。候选提交仅为本地版本快照，尚未验收，无须 push 或 merge。git status --short 无输出后切换 agy。
+
+### 审核者
+
+agy 先核对所在仓库、分支、HEAD 和无未提交文件的候选，从交接读取模块基线，确认基线可追溯并比较 git diff BASE HEAD（BASE 用已记录真实哈希替换）。独立阅读源码、现有测试和契约，复核关键测试和反例。需要构建时使用独立忽略目录及真实项目工具，不覆盖开发者构建缓存，不连接现有生产或学习数据库。只新建本轮 docs/review/Mxx-rN.md，记录完整候选与基线。审核中 Codex 保持停止。如果 Git 提交变化或发现额外文件变化，停止并重新确认候选。
+
+完成后用户检查 git status --short，通常只应出现新增的本轮报告，Git HEAD 不变。若应用无法写文件，将 agy 的原始报告保存为该路径即可。
+
+### 返回 Codex 或本人测试
+
+- CHANGES：Codex 读取最新原始审核报告，核对对应候选，标 REWORK，逐项修复或以证据说明异议。保存独立回复，重新跑回归并停在 REVIEW。用户提交新快照后再次请 agy 审核。旧 PASS 不沿用。
+- BLOCKED：记录具体缺失环境、证据或权限，能完成的独立工作先完成。恢复条件满足后继续审核或返工。
+- PASS：确认报告中的候选就是当前 HEAD，且差异只有报告等非功能归档文件。Codex 更新 tracking/status.md 为 VERIFY，给出真实手测文档与命令。本人亲测并学习。必要时发现手测失败，回 REWORK。
+- 用户真实测试通过并明确放行后，Codex 依据 [归档提示](../prompts/accept.md) 填实际记录、标 DONE、只解锁下一模块 READY。用户检查并本地提交归档。下一次开发另起任务，不需要合并 main 或改远程设置。
+
+任何代码、测试、构建配置或契约变化都要在新候选复审后才能验收。仅新增评审报告、本人测试记录、学习笔记等不改变实施与验证条件的归档，可保持旧候选关联。连续多轮反复失败时先明确具体障碍和是否需要调整方案，由用户决定继续范围。
+
+### 可选的独立评审工作树
+
+默认无需额外目录。若希望进一步降低误修改风险，用户可在候选已经提交且当前工作区干净时创建独立工作树，路径必须不存在。例如 M00 首轮：
 
 ```bash
 git status --short
-BASE=$(git merge-base main HEAD)
-HEAD_REV=$(git rev-parse HEAD)
-printf '%s\n' "$BASE" "$HEAD_REV"
-git diff --stat "$BASE" "$HEAD_REV"
-git worktree add --detach ../RelayIM-review-m00-r1 "$HEAD_REV"
+git worktree add --detach ../RelayIM-review-m00-r1 HEAD
 ```
 
-让 agy 打开新目录，将两个实际哈希和评审提示交给它。重新审核另建新目录或确认旧目录没有改动后再切换。评审者验证 git rev-parse HEAD，检查 git diff BASE HEAD 并追踪未变动的调用方。不要用会覆盖本地改动的命令。核对报告对应的提交和配置后再决定是否放行。
+agy 打开新工作树，仍使用根规则并核对候选，输出审核报告。用户将报告保存回主开发目录。重新审核用新的工作树或用户核对后切换；不强制覆盖旧工作树。该隔离不能替代应用权限和用户检查。
 
 ## 评审标准
 

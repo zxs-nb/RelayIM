@@ -15,6 +15,8 @@ python3 -m unittest discover -s tests/plan -v
 
 ## 后续模块交付的执行接口
 
+CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版本。表中 cmake/ctest 命令均在临时 PATH 子 Shell 中执行，或使用绝对路径。
+
 **以下属于未来的验收契约，随对应模块实现后使用。** Codex 交接时将规划命令替换为已跑通的真实命令。手动动作按任务卡编号 Mxx-B 记录。无法运行的命令不得作为通过依据。
 
 |引入|应提供的入口|应观察的结果|

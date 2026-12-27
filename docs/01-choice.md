@@ -44,7 +44,7 @@ dpkg-query -W 'libboost*-dev' libssl-dev libsodium-dev
 docker compose version
 ```
 
-M00 建议用官方完整源码包，核对发行页校验值，在项目外的缓存目录展开。CMake 以本地完整 Boost 源码树 add_subdirectory 或独立安装的 CONFIG 包集成，二选一并把验证成功的方式写进预设。检查 Boost::asio、Boost::json、Boost::mysql、Boost::charconv、Boost::redis、Boost.Test、Threads、OpenSSL 的实际目标与传递链接。使用 Redis 独立编译方式时只在一个实现文件包含 boost/redis/src.hpp。CI 要真正实例化并链接相关对象，仅检查头文件存在无法发现漏链。若系统已经有 MySQL 8.0，优先用隔离容器验证 8.4，无需覆盖原数据库。
+当前已在本机以独立前缀安装并验证 Boost 1.92.0，M00 使用 CMake CONFIG 精确版本方式集成，具体路径和证据边界见 [本机工具链](local-toolchain.md)。如未来重建工具链，使用同一官方发行版并核对来源及校验值。检查 Boost::asio、Boost::json、Boost::mysql、Boost::charconv、Boost::redis、Boost.Test、Threads、OpenSSL 的实际目标与传递链接。使用 Redis 独立编译方式时只在一个实现文件包含 boost/redis/src.hpp。CI 要真正实例化并链接相关对象，仅检查头文件存在无法发现漏链。若系统已经有 MySQL 8.0，优先用隔离容器验证 8.4，无需覆盖原数据库。
 
 ## 面试收益怎么判断
 

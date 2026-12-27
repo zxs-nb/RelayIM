@@ -1,7 +1,7 @@
 # 首次发给 Codex
 
-读取仓库根 AGENTS.md、README.md、tracking/status.md、docs/modules/M00.md 和 docs/01-choice.md。担任实现工程师，本轮只交付 M00。先列清环境、构建目录、依赖来源、预计文件和验收条件，随后直接做可执行工作。
+阅读 AGENTS.md、README.md、tracking/status.md、docs/modules/M00.md、docs/01-choice.md、docs/local-toolchain.md 和 docs/05-workflow.md。通过预检后担任实现工程师，仅交付 M00。确认模块 READY，记录当前 HEAD 为模块基线，标 BUILDING。先列清依赖来源、目标、涉及文件、排除项、测试和学习 Demo，再开始工作。
 
-用 Ubuntu 24.04、C++17 和固定 Boost 1.92.0，验证 Asio、JSON、MySQL、Redis 能在同一目标实例化与链接。先查现有环境。不要覆盖系统 Boost、原数据库或代理配置。依赖缺失时优先用隔离前缀，无法获取时给出真实报错和可重跑命令，并先完成所有不依赖它的工作。禁止生成服务端业务、用户表和下一阶段代码。
+使用 Ubuntu 24.04、G++ 13.3、C++17、独立 CMake 4.5.2、Ninja 和固定 Boost 1.92.0。优先复用已经验证的 /opt/relay-deps，禁止修改用户环境或全局代理。按本机工具链说明实现离线探针，确保实际编译、链接并运行所有核心组件。提供失败版本和漏链负向实验。禁止生成服务端业务、用户表和下一阶段代码。
 
-补齐 CMake 预设、探针、CTest、依赖说明、M00 测试手册、预习笔记和评审交接。亲自执行能跑的检查，写清通过、失败和未执行。按 docs/05-workflow.md 或用户指定方式交接。最后只向我提出一道关于当前模块的面试题，等待我的回答。不要替我填写复测、不要代替 agy 宣布通过、不要推送或合并。
+交付 CMake 预设、探针、CTest、依赖说明 docs/toolchain.md、docs/testing/M00.md、docs/learning/M00.md 和 docs/review/M00-handoff.md。实际运行能跑的测试，记录退出码和证据，至少包含 M00 标签用例与全量回归。提供最小 API Demo、源码讲解、八股、面试追问和手写题。补齐学习索引、交接摘要并标 REVIEW，候选哈希待用户提交。停止修改，等待用户切换 agy。不得替 agy 裁决或替本人验收，不自动提交和推送。

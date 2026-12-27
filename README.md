@@ -1,8 +1,8 @@
 # RelayIM · 用 Boost 构建可靠消息服务
 
-**自动协作版 1.1 · 2026-12-26 · 尚未开始 M00。** 这是新仓库的设计与协作包。服务端、部署和压测留给后续模块实现。现有可运行内容是自动协作控制器、独立协议探针、可靠性参考模型和文档检查器。所有用例均为验收要求，结果以各模块实测报告为准。
+**桌面端协作版 1.2 · 尚未开始 M00。** 服务端、部署和压测由后续模块实现。用户已完成独立工具链离线验证。现有可运行内容包括协议探针、可靠性参考模型和文档检查器。验收以各模块真实报告为准。
 
-**首次使用请先看 [自动协作指南](docs/06-automation.md)**。已配置完成后，启动一轮只需 python3 tools/relay.py run。
+**首次使用请先看 [桌面端协作指南](docs/06-desktop.md) 与 [本机工具链](docs/local-toolchain.md)**。当前不启用旧自动调度。
 
 ## 先把问题讲清楚
 
@@ -10,28 +10,20 @@ A 给 B 发消息。A 所在的节点提交了事务，来不及回包就退出�
 
 目标是面向 Linux C++ 后端实习的原创项目。用同一个 C++17 可执行文件启动多个节点，Boost.Asio 管理长连接，Boost.MySQL 写入消息和收件箱，Boost.Redis 加速通知，Boost.JSON 定义协议。客户端只要能演示并验证投递。使用全新的服务端代码，不依赖其他网络框架。
 
-## 十分钟启动
+## 开发入口
 
-1. 将压缩包解到独立目录，在 Ubuntu 的 RelayIM 根目录工作。保留原有项目。若目录尚未纳入 Git，先确认上层也没有其他仓库，再执行下方初始化命令。
-2. 先读 [选题](docs/01-choice.md)、[架构](docs/02-architecture.md)、[可靠性](docs/03-delivery.md)。用参考模型跑一次“重试后只显示一次”。
-3. 初始化后运行 python3 tools/relay.py doctor 检查环境，再执行 python3 tools/relay.py run。控制器按当前任务卡调用两个 CLI。
-4. 按 [联调手册](docs/testing/manual.md) 与当前任务卡复测。收到评审、本人复测和口述记录后再进入下一个模块。控制器在 VERIFY 停下，复测后用 accept 记录结果。
+1. 两个桌面端使用已有 SSH 连接打开 Ubuntu 的 /home/zxs/桌面/RelayIM 项目。新 Git 基线已由用户建立，无须重复初始化。
+2. 分别读取 [预检提示](prompts/preflight.md)，核对真实路径、当前分支、HEAD、M00 状态、独立工具链及项目角色规则。
+3. Codex 从 [首次任务](prompts/start.md) 开始，仅交付 M00。实现、测试和文档齐全后停止，由用户提交候选。agy 在同目录串行执行 [审核提示](prompts/review.md)，输出独立审核报告。返工时读取 [修复提示](prompts/fix.md)。
+4. 按 [联调手册](docs/testing/manual.md) 与当前任务卡亲自复测，学习、复述并明确放行。最终验收后提交资料，解锁下一模块但不自动开始。
+
+协议参考模型及文档检查为普通辅助测试，可以按需执行，不会调用两个 AI：
 
 ```bash
 python3 tools/check_plan.py
 python3 -m unittest discover -s tests/plan -v
 python3 tools/delivery_model.py
 python3 tools/wire.py --self-test
-```
-
-仅在新的独立目录执行一次，加入前先用 git status 检查文件范围。
-
-```bash
-git init -b main
-git add README.md AGENTS.md .gitignore contracts docs examples prompts tests tools tracking
-git diff --cached --stat
-git commit -m "docs: define RelayIM design and acceptance workflow"
-git switch -c feat/m00-toolchain
 ```
 
 ## 阅读地图
