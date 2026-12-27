@@ -1,6 +1,6 @@
 # RelayIM · 用 Boost 构建可靠消息服务
 
-**桌面端协作版 1.2 · 尚未开始 M00。** 服务端、部署和压测由后续模块实现。用户已完成独立工具链离线验证。现有可运行内容包括协议探针、可靠性参考模型和文档检查器。验收以各模块真实报告为准。
+**桌面端协作版 1.3 · 尚未开始 M00。** 服务端、部署和压测由后续模块实现。用户已完成独立工具链离线验证。现有可运行内容包括协议探针、可靠性参考模型和文档检查器。验收以各模块真实报告为准。
 
 **首次使用请先看 [桌面端协作指南](docs/06-desktop.md) 与 [本机工具链](docs/local-toolchain.md)**。当前不启用旧自动调度。
 
@@ -14,8 +14,8 @@ A 给 B 发消息。A 所在的节点提交了事务，来不及回包就退出�
 
 1. 两个桌面端使用已有 SSH 连接打开 Ubuntu 的 /home/zxs/桌面/RelayIM 项目。新 Git 基线已由用户建立，无须重复初始化。
 2. 分别读取 [预检提示](prompts/preflight.md)，核对真实路径、当前分支、HEAD、M00 状态、独立工具链及项目角色规则。
-3. Codex 从 [首次任务](prompts/start.md) 开始，仅交付 M00。实现、测试和文档齐全后停止，由用户提交候选。agy 在同目录串行执行 [审核提示](prompts/review.md)，输出独立审核报告。返工时读取 [修复提示](prompts/fix.md)。
-4. 按 [联调手册](docs/testing/manual.md) 与当前任务卡亲自复测，学习、复述并明确放行。最终验收后提交资料，解锁下一模块但不自动开始。
+3. Codex 从 [首次任务](prompts/start.md) 开始，仅交付 M00。实现、测试和文档齐全后停止，由用户提交候选。agy 在同目录串行执行 [审核提示](prompts/review.md)，输出独立审核报告并在 PASS 后按 [知识库规范](docs/learning/guide.md) 整理面向用户的技术和面试资料。返工时读取 [修复提示](prompts/fix.md)。
+4. 按 [联调手册](docs/testing/manual.md) 与当前任务卡亲自复测，学习、复述并明确放行。最终验收后提交资料，按 [Git 流程](docs/07-git-workflow.md) 由用户确认后手动合并回 main，再从最新 main 创建下一模块分支。
 
 协议参考模型及文档检查为普通辅助测试，可以按需执行，不会调用两个 AI：
 
@@ -34,7 +34,7 @@ python3 tools/wire.py --self-test
 |对象归谁管、线程怎样协作|[组件与生命周期](docs/02-architecture.md) · [决策记录](docs/adr/decisions.md)|
 |为什么不会跳消息，重复请求如何判定|[可靠性推演](docs/03-delivery.md) · [数据模型](contracts/storage.md)|
 |客户端怎么调，怎样升级协议|[协议 v1](contracts/protocol.md) · [示例帧](examples/frames.jsonl)|
-|本周做什么、谁先动手|[里程碑](docs/04-roadmap.md) · [工作约定](AGENTS.md) · [交接流程](docs/05-workflow.md)|
+|本周做什么、谁先动手|[里程碑](docs/04-roadmap.md) · [工作约定](AGENTS.md) · [交接流程](docs/05-workflow.md) · [分支与人工合并](docs/07-git-workflow.md)|
 |如何自己验收、复现宕机和做对照实验|[手测](docs/testing/manual.md) · [故障与性能](docs/testing/lab.md)|
 |如何理解代码、记录个人贡献|[知识库](docs/learning/index.md) · [示范笔记](docs/learning/example.md)|
 |第一项工作|[M00 任务卡](docs/modules/M00.md) · [进度](tracking/status.md)|
