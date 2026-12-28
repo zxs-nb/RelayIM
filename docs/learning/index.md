@@ -10,6 +10,7 @@
 |M01|`9abb886130e47257eab695a9e718894089839665`|[M01-r1.md](../review/M01-r1.md)|[M01 技术文档](M01.md)|[M01 面试资料](M01-interview.md)|
 |M02|`d20d0e3fe7fe9c235a911e7553ce81259417c6f1`|[M02-r1.md](../review/M02-r1.md)|[M02 技术文档](M02.md)|[M02 面试资料](M02-interview.md)|
 |M03|`c2e0b6581dfc3befd898ae6cf238eacf9bf12aad`|[M03-r1.md](../review/M03-r1.md)|[M03 技术文档](M03.md)|[M03 面试资料](M03-interview.md)|
+|M04|`16e8d48aba03836cb2296ced57485c0b2195eae7`|[M04-r2.md](../review/M04-r2.md)|[M04 技术文档](M04.md)|[M04 面试资料](M04-interview.md)|
 
 以下是全部模块的预习检索入口（除上表外其余模块尚未完成实际复盘）。
 
@@ -17,7 +18,7 @@
 |---|---|---|
 |构建、ABI、协议|头文件和库、字节序、短读|[M00 任务卡](../modules/M00.md)、[M00 技术](M00.md)、[M00 面试](M00-interview.md)、[M01 任务卡](../modules/M01.md)、[M01 技术](M01.md)、[M01 面试](M01-interview.md)|
 |Asio|读写链、strand、对象所有权、限额|[M02 任务卡](../modules/M02.md)、[M02 技术](M02.md)、[M02 面试](M02-interview.md)、[组件](../02-architecture.md)|
-|数据库与身份|池、事务、锁、密码计算与会话代次|[M03 任务卡](../modules/M03.md)、[M03 技术](M03.md)、[M03 面试](M03-interview.md)、[M04](../modules/M04.md)|
+|数据库与身份|池、事务、锁、密码计算与会话代次|[M03 任务卡](../modules/M03.md)、[M03 技术](M03.md)、[M03 面试](M03-interview.md)、[M04 任务卡](../modules/M04.md)、[M04 技术](M04.md)、[M04 面试](M04-interview.md)|
 |投递|确认边界、重试、序号与分页|[M05](../modules/M05.md)、[M06](../modules/M06.md)、[示范笔记](example.md)|
 |集群|提示丢失、定期补拉与广播成本|[M07](../modules/M07.md)|
 |关系与扇出|权限、双向关系、锁顺序与群成员快照|[M08](../modules/M08.md)、[M09](../modules/M09.md)|
