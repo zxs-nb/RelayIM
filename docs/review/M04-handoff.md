@@ -1,6 +1,11 @@
-# M04 第 1 轮开发交接
+# M04 第 2 轮开发交接
 
-**REVIEW，关键验证受阻。** 分支 `feat/m04-auth`，起始工作区干净。HEAD、本地 main、origin/main 和保留的 feat/m03-database 同为 `b74f1957786079e3e7c11a7ff518eb931e6baaf7`。`git merge-base --is-ancestor feat/m03-database main` 退出 0，M03 已由本人放行并归档。r1 待本人提交，agy 从实际 HEAD 记录候选，预期报告为 `docs/review/M04-r1.md`。尚无审核、本人复测或放行结论。
+**REVIEW，r2 待本人提交。** 分支 `feat/m04-auth`，模块基线 `b74f1957786079e3e7c11a7ff518eb931e6baaf7`。`git merge-base --is-ancestor feat/m03-database main` 退出 0。r1 `5f3c67d6ec444b4181bd6791d60d34d0d1a478ee` 的 [原报告](M04-r1.md) 为 BLOCKED，返工起点 `d5559792d1e11152e7542f7f1bf38c816d3172b5`，初始工作区干净。请本人检查并提交，再请 agy 独立核对实际 HEAD、模块基线及完整差异，写 `docs/review/M04-r2.md`。未验收、未合并，M05 仍 WAIT。
+
+## r2 增量
+
+- 仅修改 `tests/auth/` 的 `cli_test.py`、`mysql_test.cpp`、`parser_test.cpp`、`session_test.cpp` 和手册、交接、[逐项回复](M04-r1-reply.md)、进度。修正 UID 前缀误判；补充 CLI 中断、回环断连及兼容性、字段解码、真实登录回读、索引与租借上限断言。没有改业务代码、协议、迁移或构建配置。
+- [真实联调与复跑](../testing/M04.md#r2-补验)：MySQL 8.4.13，四预设各 M04 7/7、全量 24/24，退出 0；TSan 使用进程级 `setarch x86_64 -R`，默认映射冲突未消失。另有 ASan+UBSan M04 7/7 和 Debug 集成 15/15。提交回包丢失、四线程 SIGTERM 等本机探针见回复，非 agy 独立证据。
 
 ## 变更与调用入口
 
@@ -29,4 +34,4 @@
 
 先单独编译 [hash_demo.cpp](../../tests/auth/hash_demo.cpp)，预期正确输入可验、改一个字节后拒绝，输出两段耗时、内存参数与峰值。旧解析库对 [parser_test.cpp](../../tests/auth/parser_test.cpp) 的合法认证请求触发失败断言。后续按 [service_test.cpp](../../tests/auth/service_test.cpp) 验证饱和、失效、同一 uid 两连接以及嵌入零字节的口令。真实夹具入口为 [mysql_test.cpp](../../tests/auth/mysql_test.cpp)、[session_test.cpp](../../tests/auth/session_test.cpp) 及 [cli_test.py](../../tests/auth/cli_test.py)。
 
-完整配置、测试命令、数量和退出码见[开发者实测](../testing/M04.md#开发者实测)。本轮沙箱拒绝 socket，自动审批也拒绝 Docker 状态查询和单独回环测试。仅离线证据可用，真实 M04-A、M04-B 联调、M04-C 的 TCP 反例及服务端日志检查仍缺实测。请在已有授权的项目隔离环境中按手册先跑 M04 再跑全量，保留真实输出。未模拟 COMMIT 回包丢失、进程宕机或多节点。不得以脚本响应或旧模块 PASS 代替当前候选证据。正式学习资料待 agy 最终 PASS 后整理。
+完整命令、数量和退出码见[开发者实测](../testing/M04.md#开发者实测)。r1 受沙箱限制的原始记录保留，r2 已补跑真实 M04-A、B、C 和服务端日志检查。未模拟进程宕机或多节点。复审请用独立目录、同一专用实验环境，勿与其他测试并发重建夹具。正式学习资料待 agy 最终 PASS 后整理。

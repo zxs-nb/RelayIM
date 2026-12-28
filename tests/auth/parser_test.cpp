@@ -10,9 +10,17 @@ int main()
 {
     auto check = [](boost::json::object obj, bool valid) {
         auto command = CommandParser::parse(boost::json::serialize(obj));
-        if (valid ? std::holds_alternative<CommandError>(command)
-                  : !std::holds_alternative<CommandError>(command))
-            throw std::runtime_error("unexpected auth parser decision");
+        if (valid) {
+            const auto& auth = std::get<AuthCommand>(command);
+            if (auth.rid != obj.at("rid").as_string() || auth.name != obj.at("name").as_string() ||
+                auth.password != obj.at("password").as_string() ||
+                auth.create != (obj.at("type").as_string() == "REGISTER"))
+                throw std::runtime_error("incorrect decoded auth fields");
+        } else {
+            const auto& error = std::get<CommandError>(command);
+            if (error.code != CommandErrorCode::bad_request || error.rid != "a" || error.close_connection())
+                throw std::runtime_error("invalid auth fields must preserve rid and connection");
+        }
     };
     for (auto type : {"LOGIN", "REGISTER"}) {
         boost::json::object obj{{"v", 1}, {"type", type}, {"rid", "a"},
@@ -35,6 +43,8 @@ int main()
             check(obj, n == 12 || n == 128);
         }
         obj["password"] = "四个汉字";
+        check(obj, true);
+        obj["password"] = std::string(12, '\0');
         check(obj, true);
         obj["password"] = false;
         check(obj, false);

@@ -68,6 +68,7 @@ void exercise()
     AuthService service(cpu, users);
     std::string password(24, '\0');
     randombytes_buf(password.data(), password.size());
+    password[12] = '\0';
     auto name = "m04_" + std::to_string(randombytes_random());
     std::vector<std::pair<Status, std::int64_t>> replies;
     auto create = [&] {
@@ -98,10 +99,44 @@ void exercise()
     require(row[0] == mysql::field_view(replies[0].second) && replies[0].second > 0 &&
             row[1] == mysql::field_view(0) && row[2] == mysql::field_view(1) &&
             row[3] == mysql::field_view(1) && row[4] == mysql::field_view(1), "invalid account");
+    observer.set_meta_mode(mysql::metadata_mode::full);
+    observer.execute(mysql::with_params(
+        "EXPLAIN FORMAT=TRADITIONAL SELECT uid,pass_hash FROM users WHERE name={}", name), result);
+    require(result.rows().size() == 1, "unexpected login plan");
+    bool indexed = false;
+    for (std::size_t column = 0; column < result.meta().size(); ++column) {
+        if (result.meta()[column].column_name() == "key")
+            indexed = result.rows()[0][column] == mysql::field_view("uq_users_name");
+    }
+    require(indexed, "login did not use name index");
+
+    const auto uid = replies.front().second;
+    auto login = [&](const std::string& account, Status expected) {
+        replies.clear();
+        service.start(false, account, password, io.get_executor(), [] { return true; },
+            [&](Status status, std::int64_t id) { replies.emplace_back(status, id); });
+        wait(1);
+        require(replies.front().first == expected && replies.front().second == (expected == Status::ok ? uid : 0),
+                "login result mismatch");
+    };
+    login(name, Status::ok);
+    password.back() ^= 1;
+    login(name, Status::failed);
+    login(name + "_missing", Status::failed);
+
+    replies.clear();
+    for (unsigned request = 0; request < 5; ++request) {
+        users.find(name, [&](Account account) { replies.emplace_back(account.status, account.uid); });
+    }
+    require(replies.size() == 1 && replies.front().first == Status::busy, "pending limit before post");
+    wait(5);
+    for (unsigned index = 1; index < replies.size(); ++index)
+        require(replies[index] == std::make_pair(Status::ok, uid), "find did not return registered uid");
     runtime.stop();
     io.run();
     reset();
     std::cout << "fresh=2 upgrade=1+1 rollback=0 race=OK+NAME_TAKEN users=1 heads=1 seq=0\n";
+    std::cout << "index=uq_users_name login=OK nul=OK failures=uniform pending=4+BUSY\n";
 }
 }
 
