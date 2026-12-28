@@ -20,7 +20,7 @@ ERRORS = {"BAD_REQUEST", "AUTH_FAILED", "NAME_TAKEN", "ALREADY_LOGGED_IN",
           "BUSY", "TEMPORARY", "UNKNOWN", "UNSUPPORTED_VERSION"}
 
 
-def request(sock, kind, name=None, receiver=None):
+def request(sock, kind, name=None, receiver=None, expected_node=None):
     rid = secrets.token_hex(8)
     msg = dict(v=1, type=kind, rid=rid)
     if name is not None:
@@ -51,17 +51,19 @@ def request(sock, kind, name=None, receiver=None):
         node = reply.get("node")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", node):
             raise ValueError
+        if expected_node and node != expected_node:
+            sys.exit("登录节点与指定节点不符")
         detail += f" node={node}"
     print(detail)
     return uid, detail.split(" ", 1)[1]
 
 
-def interact(sock, profile):
+def interact(sock, profile, node=None, period=None):
     with ExitStack() as resources:
-        command_loop(sock, profile, resources)
+        command_loop(sock, profile, resources, node, period)
 
 
-def command_loop(sock, profile, resources):
+def command_loop(sock, profile, resources, node, period):
     state = "anonymous"
     receiver = None
     print(f"profile={profile}  {HELP}")
@@ -71,12 +73,14 @@ def command_loop(sock, profile, resources):
             if receiver and not receiver.wait():
                 receiver.pull(sock)
             ready, _, _ = select.select([sys.stdin, sock] if receiver else [sys.stdin],
-                                        [], [], receiver.wait() if receiver else 20)
+                                        [], [], min(20, receiver.wait()) if receiver else 20)
             if sock in ready:
                 receiver.notice(wire.read_one(sock))
             if sys.stdin in ready:
                 break
-            if not receiver and not request(sock, "PING"):
+            # 长周期实验仍用心跳保活，不改变 SYNC 截止时间。
+            if not ready and (not receiver or receiver.wait() > 0) and not request(
+                    sock, "PING", receiver=receiver):
                 raise ValueError
         line = sys.stdin.readline()
         args = line.split()
@@ -91,14 +95,14 @@ def command_loop(sock, profile, resources):
                 print(pong, detail if args == ["status"] else "")
         elif (len(args) == 2 and args[0] in ("register", "login")
               and re.fullmatch(r"[a-z0-9_]{3,32}", args[1])):
-            result = request(sock, args[0].upper(), args[1], receiver)
+            result = request(sock, args[0].upper(), args[1], receiver, expected_node=node)
             if args[0] == "login" and result:
                 uid, state = result
                 account = f"{args[1]}:{uid}"
                 path = Path(__file__).resolve().parents[2] / "build" / "cli" / (profile + ".sqlite3")
                 db = resources.enter_context(closing(outbox.open_db(path)))
-                receiver = inbox.Inbox(db, account)
-                receiver.pull(sock)
+                receiver = inbox.Inbox(db, account, period)
+                receiver.pull(sock, source="login")
         elif args and args[0] in ("sync", "history"):
             if not receiver:
                 print("请先登录")
@@ -106,7 +110,7 @@ def command_loop(sock, profile, resources):
                 receiver.history()
             elif args == ["sync"] or (len(args) == 2 and args[0] == "sync"
                                       and re.fullmatch(r"[1-9]|[1-4][0-9]|50", args[1])):
-                receiver.pull(sock, int(args[1]) if len(args) == 2 else 20, verbose=True)
+                receiver.pull(sock, int(args[1]) if len(args) == 2 else 20, verbose=True, source="manual")
             else:
                 print(HELP)
         elif args and args[0] in ("dm", "retry", "pending"):
@@ -140,11 +144,17 @@ def command_loop(sock, profile, resources):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--port", type=int, default=9101)
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--node", choices=("A", "B"), help="指定接入节点，默认端口 A=9101、B=9102")
+    parser.add_argument("--sync-seconds", type=int, help="固定同步间隔 1 至 60 秒，默认 5 至 6 秒抖动")
     parser.add_argument("--profile", default="lab")
     args, extra = parser.parse_known_args()
     if extra:
-        parser.error("只接受 --port 和 --profile")
+        parser.error("未知选项")
+    if args.port is None:
+        args.port = 9102 if args.node == "B" else 9101
+    if args.sync_seconds is not None and not 1 <= args.sync_seconds <= 60:
+        parser.error("同步周期超出范围")
     if not re.fullmatch(r"[a-z0-9_]{1,32}", args.profile) or not 1 <= args.port <= 65535:
         parser.error("invalid port or profile")
     if not sys.stdin.isatty():
@@ -152,7 +162,7 @@ def main():
     try:
         with wire.connect(args.port) as sock:
             sock.settimeout(15)
-            interact(sock, args.profile)
+            interact(sock, args.profile, args.node, args.sync_seconds)
     except sqlite3.Error:
         sys.exit("本地数据库操作失败，检查磁盘空间和权限，重新登录后核对 pending")
     except (EOFError, OSError, ValueError, TypeError, getpass.GetPassWarning, KeyboardInterrupt):

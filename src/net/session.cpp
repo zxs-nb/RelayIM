@@ -165,13 +165,8 @@ void Session::direct_message(protocol::DirectMessage cmd)
     messages_->start(std::move(intent),
         [weak = weak_from_this(), executor = strand_, uid = uid_, rid = std::move(cmd.rid),
          cid = std::move(cmd.cid), directory = directory_, to = cmd.to](message::Result result) {
-            // 即使发送端已离线，也向本机收件人提示。重复确认允许重复提示。
-            if (result.status == message::Status::stored) {
-                static const auto hint = FrameCodec::encode(R"({"v":1,"type":"CHANGED"})").value();
-                for (auto& peer : directory->snapshot(to)) {
-                    if (auto target = peer.lock()) target->send(hint);
-                }
-            }
+            // 发送端离线不影响已确认提交的提示，Redis 不参与 STORED 判定。
+            if (result.status == message::Status::stored) directory->committed(to);
             asio::post(executor, [weak, uid, rid, cid, result] {
                 auto self = weak.lock();
                 if (self && self->state_ == State::open && self->gate_ == Gate::accepting && self->uid_ == uid)
@@ -244,7 +239,7 @@ void Session::auth_result(const std::string& rid, bool create, auth::Status stat
         if (!create) {
             if (!directory_->bind_user(id_, uid)) return close();
             uid_ = uid;
-            reply["node"] = "A";
+            reply["node"] = directory_->node();
         }
         reply["type"] = create ? "REGISTERED" : "LOGGED_IN";
         reply["uid"] = std::to_string(uid);

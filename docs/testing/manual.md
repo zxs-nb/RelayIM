@@ -17,7 +17,7 @@ python3 -m unittest discover -s tests/plan -v
 
 CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版本。表中 cmake/ctest 命令均在临时 PATH 子 Shell 中执行，或使用绝对路径。
 
-**M00 至 M06 已提供实际手册。** 后续入口随对应模块交付启用。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
+**M00 至 M07 已提供实际手册。** 后续入口随对应模块交付启用。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
 
 |引入|应提供的入口|应观察的结果|
 |---|---|---|
@@ -28,7 +28,7 @@ CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版
 |[M04](M04.md)|按手册启动认证节点，再运行 python3 clients/cli/main.py --port 9101 --profile alice|交互输入口令，打印节点、账号、rid 和处理结果，命令行历史无口令|
 |[M05](M05.md)|在隔离库运行 dm_key_demo、M05 CTest 和 CLI 的 dm、retry、pending|二十连接同键一份，改正文冲突，提交前后断开可恢复|
 |[M06](M06.md)|按手册运行 M06 CTest，乙重登执行 history、sync 20、status|离线补齐，重登不重复。周期补拉和本机提示均可触发同步|
-|M07 起|docker compose -p relayim_lab -f deploy/lab.yml up -d --build|节点 A、B 分别映射 9101、9102，数据库和 Redis 通过健康检查|
+|[M07](M07.md)|按手册运行 bash deploy/m07.sh 的 mysql、redis、A、B、status 子命令，CLI 用 --node A 或 --node B|节点回环 9101、9102，专用 MySQL healthy，私有 Redis 返回 PONG、订阅数 2。断服 30 秒检查 source=timer，恢复后检查 source=hint|
 |M10|同一 Compose 额外提供代理 9100；python3 tests/fault/run.py --case committed-before-reply|联合故障可重复，重连成功，核对一份消息和对应收件箱行|
 |M11|python3 bench/run.py --scenario uniform --clients 20 --seconds 60|先跑低负载冒烟，保存配置、错误数、吞吐和分位数，禁止拿冒烟数字当容量|
 

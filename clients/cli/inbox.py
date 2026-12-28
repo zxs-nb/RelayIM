@@ -62,7 +62,8 @@ def apply(db, account, after, limit, page):
 
 
 class Inbox:
-    def __init__(self, db, account):
+    def __init__(self, db, account, period=None):
+        self.period = period
         self.db, self.account = db, account
         prepare(db)
         self.dirty = True
@@ -90,7 +91,9 @@ class Inbox:
             return 0
         return max(0, self.deadline - time.monotonic())
 
-    def pull(self, sock, limit=20, verbose=False):
+    def pull(self, sock, limit=20, verbose=False, source=None):
+        if source is None:
+            source = "hint" if self.dirty and not self.failures else "timer"
         while True:
             self.dirty = False
             after = cursor(self.db, self.account)
@@ -112,10 +115,11 @@ class Inbox:
             self.failures = 0
             if verbose or reply["items"]:
                 print(f"PAGE after={after} rows={len(reply['items'])} next={reply['next']}"
-                      f" more={reply['more']}", flush=True)
+                      f" more={reply['more']} source={source}", flush=True)
             if not reply["more"] and not self.dirty:
-                self.deadline = time.monotonic() + random.uniform(5, 6)
+                self.deadline = time.monotonic() + (self.period or random.uniform(5, 6))
                 return
+            source = "more" if reply["more"] else "hint"
 
     def summary(self):
         count, = self.db.execute("SELECT COUNT(*) FROM received WHERE account=?", (self.account,)).fetchone()

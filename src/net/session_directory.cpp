@@ -1,6 +1,23 @@
 #include "net/session_directory.hpp"
+#include "net/session.hpp"
 
 namespace relayim::net {
+
+void SessionDirectory::committed(std::int64_t uid)
+{
+    notify_local(uid);
+    if (publish_) publish_(uid);
+}
+
+// Redis 回流只做本机投递，不再次发布。snapshot(0) 是停机专用的全量快照。
+void SessionDirectory::notify_local(std::int64_t uid)
+{
+    if (uid <= 0) return;
+    static const auto hint = protocol::FrameCodec::encode(R"({"v":1,"type":"CHANGED"})").value();
+    for (auto& peer : snapshot(uid)) {
+        if (auto target = peer.lock()) target->send(hint);
+    }
+}
 
 void SessionDirectory::add(std::uint64_t id, const std::shared_ptr<Session>& session)
 {

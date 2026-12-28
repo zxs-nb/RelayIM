@@ -40,13 +40,22 @@ foreach(target IN LISTS imported)
 endforeach()
 message(STATUS "Boost ${Boost_VERSION}: ${Boost_DIR}, headers: ${Boost_INCLUDE_DIRS}")
 
+add_library(relayim_redis STATIC src/notify/redis_impl.cpp)
+target_link_libraries(relayim_redis PUBLIC Boost::redis Boost::asio Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
+set_target_properties(relayim_redis PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+target_compile_options(relayim_redis PRIVATE "$<$<CONFIG:Debug>:-g1>")
+if(NOT RELAYIM_SANITIZER STREQUAL "none")
+    target_compile_options(relayim_redis PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+    target_link_options(relayim_redis INTERFACE -fsanitize=${RELAYIM_SANITIZER})
+endif()
+
 add_executable(dependency_probe
     tests/m00/probe.cpp
     tests/m00/mysql.cpp
     tests/m00/redis.cpp)
 set_target_properties(dependency_probe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 target_link_libraries(dependency_probe PRIVATE
-    Boost::asio Boost::json Boost::charconv Boost::mysql Boost::redis Boost::beast
+    Boost::asio Boost::json Boost::charconv Boost::mysql relayim_redis Boost::beast
     Boost::unit_test_framework Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 target_compile_options(dependency_probe PRIVATE "$<$<CONFIG:Debug>:-g1>")
 if(RELAYIM_SANITIZER MATCHES "^(address|thread)$")
@@ -277,4 +286,31 @@ if(RELAYIM_TEST_MYSQL)
         $<TARGET_FILE:relay-server> $<TARGET_FILE:db_migrate> $<TARGET_FILE:sync_early_mid>)
     set_tests_properties(sync_tcp PROPERTIES LABELS M06 TIMEOUT 90 RESOURCE_LOCK relayim_m03_mysql
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+add_library(relayim_notify STATIC src/notify/redis_notifier.cpp)
+target_link_libraries(relayim_notify PUBLIC relayim_redis)
+target_include_directories(relayim_notify PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(relay-server PRIVATE relayim_notify)
+if(TARGET dm_test_server)
+    target_link_libraries(dm_test_server PRIVATE relayim_notify)
+endif()
+add_executable(hint_queue tests/cluster/queue.cpp)
+target_link_libraries(hint_queue PRIVATE relayim_notify)
+foreach(target IN ITEMS relayim_notify hint_queue)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    target_compile_options(${target} PRIVATE "$<$<CONFIG:Debug>:-g1>")
+    if(NOT RELAYIM_SANITIZER STREQUAL "none")
+        target_compile_options(${target} PRIVATE -fsanitize=${RELAYIM_SANITIZER} -fno-omit-frame-pointer)
+    endif()
+endforeach()
+add_test(NAME hint_queue COMMAND hint_queue)
+set_tests_properties(hint_queue PROPERTIES LABELS M07 TIMEOUT 10)
+if(RELAYIM_TEST_MYSQL)
+    foreach(case IN ITEMS A B C)
+        add_test(NAME cluster_${case} COMMAND Python3::Interpreter -B tests/cluster/cluster.py
+            ${case} $<TARGET_FILE:relay-server> $<TARGET_FILE:db_migrate>)
+        set_tests_properties(cluster_${case} PROPERTIES LABELS M07 TIMEOUT 75
+            RESOURCE_LOCK relayim_m03_mysql WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endforeach()
 endif()

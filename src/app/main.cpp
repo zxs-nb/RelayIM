@@ -1,4 +1,5 @@
 #include "net/listener.hpp"
+#include "notify/redis_notifier.hpp"
 #include "app/lab.hpp"
 #include "auth/mysql_users.hpp"
 #include "message/mysql_message_store.hpp"
@@ -23,6 +24,8 @@ struct Options {
     unsigned threads = 4;
     Limits limits;
     bool auth = false;
+    std::string node = "A";
+    std::string redis_socket;
 };
 
 Options parse(int argc, char** argv)
@@ -32,6 +35,16 @@ Options parse(int argc, char** argv)
     for (int i = 1; i < argc; i += 2) {
         if (i + 1 == argc) throw std::invalid_argument("missing value");
         const std::string_view key(argv[i]), arg(argv[i + 1]);
+        if (key == "--node" && (arg == "A" || arg == "B")) {
+            options.node = arg;
+            continue;
+        }
+        if (key == "--redis-socket") {
+            if (arg.empty() || arg.front() != '/' || arg.size() > 107)
+                throw std::invalid_argument("invalid Redis socket path");
+            options.redis_socket = arg;
+            continue;
+        }
         unsigned value = 0;
         const auto end = arg.data() + arg.size();
         auto result = std::from_chars(arg.data(), end, value);
@@ -50,6 +63,8 @@ Options parse(int argc, char** argv)
         else if (key == "--accept-per-sec") limits.accept_per_sec = value;
         else throw std::invalid_argument("unknown option or out of range");
     }
+    if (!options.redis_socket.empty() && !options.auth)
+        throw std::invalid_argument("Redis requires --auth 1");
     return options;
 }
 
@@ -76,7 +91,11 @@ class ServerApp {
 public:
     explicit ServerApp(const Options& options)
         : auth_(options.auth ? std::make_unique<LabAuth>(io_) : nullptr),
-          directory_(std::make_shared<SessionDirectory>(options.limits.node_bytes)),
+          directory_(std::make_shared<SessionDirectory>(options.limits.node_bytes, options.node,
+              [this](std::int64_t uid) { if (redis_) redis_->publish(uid); })),
+          redis_(options.redis_socket.empty() ? nullptr :
+              std::make_unique<relayim::notify::RedisNotifier>(io_, options.redis_socket,
+                  [directory = directory_](std::int64_t uid) { directory->notify_local(uid); })),
           listener_(std::make_shared<Listener>(io_, options.port, directory_, options.limits,
                                                auth_ ? &auth_->service : nullptr,
                                                auth_ ? &auth_->messages : nullptr,
@@ -89,8 +108,10 @@ public:
         signals_.async_wait([this](boost::system::error_code ec, int) {
             if (ec) return;
             listener_->stop();
+            if (redis_) redis_->stop();
             if (auth_) auth_->runtime.stop();
         });
+        if (redis_) redis_->start();
         listener_->start();
         std::vector<std::thread> workers;
         workers.reserve(threads_ - 1);
@@ -108,6 +129,7 @@ public:
         }
         for (auto& thread : workers) thread.join();
         if (failure_) std::rethrow_exception(failure_);
+        if (redis_) redis_->report(std::cout);
         std::cout << "closed=" << directory_->closed() << " timeouts=" << directory_->timeouts()
                   << " rejected=" << directory_->rejected() << " overloads=" << directory_->overloads()
                   << " logins=" << directory_->logins()
@@ -132,6 +154,7 @@ private:
     boost::asio::signal_set signals_{io_, SIGINT, SIGTERM};
     std::unique_ptr<LabAuth> auth_;
     std::shared_ptr<SessionDirectory> directory_;
+    std::unique_ptr<relayim::notify::RedisNotifier> redis_;
     std::shared_ptr<Listener> listener_;
     const unsigned threads_;
 };

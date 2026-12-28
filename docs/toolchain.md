@@ -34,7 +34,7 @@ fe8b0aacd59e5e51688a57f31d76a97ccd61d9aa40154eb4923152936b3a0064  lib/cmake/Boos
 ## 构建约束
 
 - [根工程](../CMakeLists.txt)以 `RELAYIM_BOOST_PREFIX` 为唯一搜索前缀，用 `1.92.0 EXACT CONFIG REQUIRED` 和 `NO_DEFAULT_PATH` 查找七个组件。BoostConfig 内部还会查子包，故对 Boost_DIR、版本头、导入组件的缓存目录及带配置的库路径解析真实路径，拒绝越出前缀。编译期另用 `static_assert` 检查实际包含的版本宏。
-- `dependency_probe` 私有链接 `Boost::asio`、`Boost::json`、`Boost::charconv`、`Boost::mysql`、`Boost::redis`、`Boost::beast`、`Boost::unit_test_framework` 以及 `Threads::Threads`、`OpenSSL::SSL`、`OpenSSL::Crypto`。本机 JSON、Charconv、单测框架使用预编译静态库。Redis 实现仅在 `tests/m00/redis.cpp` 包含一次 `boost/redis/src.hpp`。没有手工拼接全局头文件目录或库搜索目录。
+- `dependency_probe` 私有链接 `Boost::asio`、`Boost::json`、`Boost::charconv`、`Boost::mysql`、`relayim_redis`、`Boost::beast`、`Boost::unit_test_framework` 以及 `Threads::Threads`、`OpenSSL::SSL`、`OpenSSL::Crypto`。本机 JSON、Charconv、单测框架使用预编译静态库。M07 起由探针和节点共享静态目标 `relayim_redis`，它传递 `Boost::redis`，实现只在 [redis_impl.cpp](../src/notify/redis_impl.cpp) 包含一次 `boost/redis/src.hpp`。没有手工拼接全局头文件目录或库搜索目录。
 - [四组预设](../CMakePresets.json)的配置、构建和测试同名，分别写 `build/debug`、`build/release`、`build/asan`、`build/tsan`。目标强制 C++17 并关闭扩展。Debug 使用 `-g1` 限制模板调试信息体积，局部变量调试信息较少。Release 保留 Boost.Test 断言。后两组在 Debug 上分别给探针编译和链接加 `-fsanitize=address` 或 `-fsanitize=thread`，保留帧指针。预装静态库、Python 及漏链小工程未重新插桩。
 
 ## 缓存与重建

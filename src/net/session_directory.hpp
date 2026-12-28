@@ -3,7 +3,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
+#include <utility>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -33,8 +36,14 @@ private:
 // 匿名阶段只有单调递增的连接编号，不接受客户端提供的身份。
 class SessionDirectory {
 public:
-    explicit SessionDirectory(std::size_t bytes)
-        : budget_(std::make_shared<ByteBudget>(bytes)) {}
+    using Publish = std::function<void(std::int64_t)>;
+    explicit SessionDirectory(std::size_t bytes, std::string node = "A", Publish publish = {})
+        : budget_(std::make_shared<ByteBudget>(bytes)), node_(std::move(node)),
+          publish_(std::move(publish)) {}
+
+    const std::string& node() const { return node_; }
+    void committed(std::int64_t uid);
+    void notify_local(std::int64_t uid);
 
     void add(std::uint64_t id, const std::shared_ptr<Session>& session);
     bool bind_user(std::uint64_t id, std::int64_t uid);
@@ -56,6 +65,8 @@ public:
 
 private:
     const std::shared_ptr<ByteBudget> budget_;
+    const std::string node_;
+    const Publish publish_;
     std::atomic<std::size_t> logins_{0}, closed_{0}, timeouts_{0}, rejected_{0}, overloads_{0};
     mutable std::mutex mutex_;
     struct Entry {
