@@ -9,7 +9,8 @@ class Listener : public std::enable_shared_from_this<Listener> {
 public:
     Listener(boost::asio::io_context& io, unsigned short port,
              std::shared_ptr<SessionDirectory> directory, Limits limits,
-             auth::AuthService* auth = nullptr, message::SendMessage* messages = nullptr);
+             auth::AuthService* auth = nullptr, message::SendMessage* messages = nullptr,
+             message::SyncInbox* inbox = nullptr);
     unsigned short port() const { return port_; }
     void start();
     void stop();
@@ -26,6 +27,7 @@ private:
     const Limits limits_;
     auth::AuthService* const auth_;
     message::SendMessage* const messages_;
+    message::SyncInbox* const inbox_;
     std::deque<std::chrono::steady_clock::time_point> admissions_;
     std::uint64_t next_id_ = 0;
     bool started_ = false;

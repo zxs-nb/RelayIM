@@ -2,6 +2,7 @@
 #include "app/lab.hpp"
 #include "auth/mysql_users.hpp"
 #include "message/mysql_message_store.hpp"
+#include "message/sync_inbox.hpp"
 #include "storage/mysql_runtime.hpp"
 #include <boost/asio/signal_set.hpp>
 #include <charconv>
@@ -68,6 +69,7 @@ struct LabAuth {
     relayim::auth::AuthService service{cpu, users};
     relayim::message::MySqlMessageStore store{runtime};
     relayim::message::SendMessage messages{store};
+    relayim::message::SyncInbox inbox{runtime};
 };
 
 class ServerApp {
@@ -77,7 +79,8 @@ public:
           directory_(std::make_shared<SessionDirectory>(options.limits.node_bytes)),
           listener_(std::make_shared<Listener>(io_, options.port, directory_, options.limits,
                                                auth_ ? &auth_->service : nullptr,
-                                               auth_ ? &auth_->messages : nullptr)),
+                                               auth_ ? &auth_->messages : nullptr,
+                                               auth_ ? &auth_->inbox : nullptr)),
           threads_(options.threads)
     {
     }

@@ -30,9 +30,16 @@ def scripted_client():
             self.answers = iter(sys.argv[2:])
             self.data = b""
 
+        def fileno(self):
+            return read_fd
+
         def sendall(self, data):
             self.data = data
             msg = wire.read_one(self)
+            if msg["type"] == "SYNC":
+                self.data = wire.encode(dict(v=1, type="PAGE", rid=msg["rid"], items=[],
+                                             next=msg["after"], more=False))
+                return
             expected, result = next(self.answers).split("/")
             require(expected == msg["type"] and msg["v"] == 1, "request order")
             reply = dict(v=1, rid=msg["rid"], type=result)
@@ -50,7 +57,12 @@ def scripted_client():
             data, self.data = self.data[:n], self.data[n:]
             return data
 
-    main.interact(Script(), "offline")
+    read_fd, write_fd = os.pipe()
+    try:
+        main.interact(Script(), "offline")
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
 
 
 class Terminal:

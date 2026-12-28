@@ -1,6 +1,7 @@
 #include "net/session.hpp"
 #include "auth/auth_service.hpp"
 #include "message/send_message.hpp"
+#include "message/sync_inbox.hpp"
 #include "protocol/command_parser.hpp"
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/post.hpp>
@@ -31,11 +32,12 @@ struct Session::Frame {
 
 Session::Session(asio::ip::tcp::socket socket, std::uint64_t id,
                  std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer,
-                 auth::AuthService* auth, message::SendMessage* messages)
+                 auth::AuthService* auth, message::SendMessage* messages,
+                 message::SyncInbox* inbox)
     : socket_(std::move(socket)), strand_(asio::make_strand(socket_.get_executor())),
       timer_(strand_), id_(id), directory_(std::move(directory)), limits_(limits),
       budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer)), auth_(auth),
-      messages_(messages)
+      messages_(messages), inbox_(inbox)
 {
 }
 
@@ -103,6 +105,8 @@ void Session::respond()
 {
     auto cmd = protocol::CommandParser::parse(body_);
     std::fill(body_.begin(), body_.end(), '\0');
+    if (auto sync_cmd = std::get_if<protocol::Sync>(&cmd))
+        return sync(std::move(*sync_cmd));
     if (auto dm = std::get_if<protocol::DirectMessage>(&cmd))
         return direct_message(std::move(*dm));
     if (auto login = std::get_if<protocol::AuthCommand>(&cmd))
@@ -124,6 +128,31 @@ void Session::respond()
     reply_body(boost::json::serialize(reply), terminal);
 }
 
+void Session::sync(protocol::Sync cmd)
+{
+    if (!uid_ || !inbox_) {
+        return reply_body(boost::json::serialize(boost::json::object{
+            {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid},
+            {"code", uid_ ? "TEMPORARY" : "AUTH_REQUIRED"}, {"retryable", uid_ != 0}}));
+    }
+    arm(limits_.idle);
+    inbox_->start(uid_, std::move(cmd), [weak = weak_from_this(), uid = uid_](std::string body) {
+        auto session = weak.lock();
+        if (!session || session->gate_ != Gate::accepting) return;
+        // 页可能占满一帧。跨线程 post 前先预留，关闭竞争由 Frame 归还预算。
+        auto bytes = FrameCodec::encode(body);
+        auto frame = bytes ? session->reserve(std::move(*bytes)) : Pending{};
+        if (!frame) return session->stop();
+        asio::post(session->strand_, [weak, uid, frame = std::move(frame)] {
+            auto self = weak.lock();
+            if (!self || self->state_ != State::open || self->gate_ != Gate::accepting || self->uid_ != uid)
+                return;
+            self->enqueue(frame);
+            self->read_first();
+        });
+    });
+}
+
 void Session::direct_message(protocol::DirectMessage cmd)
 {
     if (!uid_ || !messages_) {
@@ -135,7 +164,14 @@ void Session::direct_message(protocol::DirectMessage cmd)
     message::Intent intent{uid_, cmd.to, cmd.cid, std::move(cmd.text)};
     messages_->start(std::move(intent),
         [weak = weak_from_this(), executor = strand_, uid = uid_, rid = std::move(cmd.rid),
-         cid = std::move(cmd.cid)](message::Result result) {
+         cid = std::move(cmd.cid), directory = directory_, to = cmd.to](message::Result result) {
+            // 即使发送端已离线，也向本机收件人提示。重复确认允许重复提示。
+            if (result.status == message::Status::stored) {
+                static const auto hint = FrameCodec::encode(R"({"v":1,"type":"CHANGED"})").value();
+                for (auto& peer : directory->snapshot(to)) {
+                    if (auto target = peer.lock()) target->send(hint);
+                }
+            }
             asio::post(executor, [weak, uid, rid, cid, result] {
                 auto self = weak.lock();
                 if (self && self->state_ == State::open && self->gate_ == Gate::accepting && self->uid_ == uid)

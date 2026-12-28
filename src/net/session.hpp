@@ -14,8 +14,8 @@ namespace relayim::auth {
 class AuthService;
 enum class Status;
 }
-namespace relayim::protocol { struct AuthCommand; struct DirectMessage; }
-namespace relayim::message { class SendMessage; struct Result; }
+namespace relayim::protocol { struct AuthCommand; struct DirectMessage; struct Sync; }
+namespace relayim::message { class SendMessage; class SyncInbox; struct Result; }
 
 namespace relayim::net {
 
@@ -35,7 +35,8 @@ public:
 
     Session(boost::asio::ip::tcp::socket socket, std::uint64_t id,
             std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer = {},
-            auth::AuthService* auth = nullptr, message::SendMessage* messages = nullptr);
+            auth::AuthService* auth = nullptr, message::SendMessage* messages = nullptr,
+            message::SyncInbox* inbox = nullptr);
     void start();
     // 仅表示已预留并投递，关闭竞争可能丢弃尚未入队的帧。
     bool send(std::string encoded);
@@ -53,6 +54,7 @@ private:
     void read_body();
     bool read_failed(boost::system::error_code ec);
     void respond();
+    void sync(protocol::Sync cmd);
     void direct_message(protocol::DirectMessage cmd);
     void message_result(const std::string& rid, const std::string& cid, message::Result result);
     void authenticate(protocol::AuthCommand cmd);
@@ -77,6 +79,7 @@ private:
     auth::AuthService* const auth_; // ServerApp 持有至 run 线程全部退出
 
     message::SendMessage* const messages_;
+    message::SyncInbox* const inbox_;
 
     // 跨线程合并关闭请求。排空期间仍允许升级成立即关闭。
     enum class Gate { accepting, draining, stopped };

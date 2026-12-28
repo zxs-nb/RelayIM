@@ -12,6 +12,11 @@ struct Ping {
     std::string rid;
 };
 
+struct Sync {
+    std::string rid;
+    std::int64_t after, limit;
+};
+
 struct DirectMessage {
     std::string rid, cid, text;
     std::int64_t to;
@@ -38,7 +43,7 @@ struct CommandError {
     bool close_connection() const noexcept { return code != CommandErrorCode::bad_request; }
 };
 
-using CommandResult = std::variant<Ping, AuthCommand, DirectMessage, CommandError>;
+using CommandResult = std::variant<Ping, AuthCommand, DirectMessage, Sync, CommandError>;
 
 class CommandParser {
 public:

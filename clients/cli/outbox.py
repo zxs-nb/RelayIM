@@ -40,7 +40,7 @@ def pending(db, account):
         "SELECT cid FROM pending WHERE account=? AND state='pending' ORDER BY rowid", (account,))]
 
 
-def send(sock, db, account, cid):
+def send(sock, db, account, cid, receiver=None):
     row = db.execute("SELECT target,body FROM pending WHERE account=? AND cid=? AND kind='dm'",
                      (account, cid)).fetchone()
     if not row:
@@ -51,7 +51,7 @@ def send(sock, db, account, cid):
     for attempt in range(7):
         rid = secrets.token_hex(8)
         sock.sendall(wire.encode(dict(v=1, type="SEND_DM", rid=rid, cid=cid, to=row[0], text=row[1])))
-        reply = wire.read_one(sock)
+        reply = receiver.read_reply(sock, rid) if receiver else wire.read_one(sock)
         if (not isinstance(reply, dict) or reply.get("rid") != rid or
                 type(reply.get("v")) is not int or reply["v"] != 1):
             raise ValueError

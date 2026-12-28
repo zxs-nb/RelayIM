@@ -65,3 +65,11 @@ REGISTER 若丢回复，尝试用原凭据登录确认，禁止把 NAME_TAKEN �
 - 请求字段恰为 v、type、rid、cid、to、text。非法字段（含额外身份字段）返回 BAD_REQUEST。合法但未登录的请求返回 AUTH_REQUIRED。发送者只取本连接已登录的 uid。
 - 新键自发返回 FORBIDDEN，目标未注册返回 NOT_FOUND。历史键先核对 kind、目标和解码后正文的全部 UTF-8 字节。相同则以本次 rid 返回原 STORED(cid,mid)，不同返回 IDEMPOTENCY_CONFLICT，即使新目标是本人或不存在。以上错误均不可自动重试。
 - STORED 只确认主库已提交。断线可能发生在提交前或提交后。BUSY、TEMPORARY、UNKNOWN 均可退避重试，使用新 rid 和原 cid、原目标、原文。UNKNOWN 不表明事务已回滚。重连须重新登录同一账号。没有接收端已读或送达保证。
+
+## M06 收件箱与本机提示
+
+沿用 v1 和 M05 的认证节点。新增 SYNC、PAGE、CHANGED。建议节点和 CLI 配套升级。M05 节点拒绝 SYNC，旧 CLI 未处理插入普通应答之间的异步提示。服务端仍接受原有命令。
+
+- SYNC 只接受 v、type、rid、after、limit。after 为规范十进制游标字符串，limit 为整数 1 至 50。非法字段返回 BAD_REQUEST，合法的匿名请求返回 AUTH_REQUIRED。读主库排队失败返回 BUSY，其他临时失败返回 TEMPORARY。读失败不产生进度。
+- 只读本连接账号收到的私聊。PAGE 的 next 指向本页实际返回的最后一个 seq，空页原样回显 after。more 表示查询时已有未返回的行，包括字节不足截断的情况。预算包括转义后所有字段，长度头另计。遇到后续提交仍须补拉。
+- 本机对已确认的 STORED 结果，可向目标的每条活跃连接发送 `{"v":1,"type":"CHANGED"}`。不带 rid、身份、正文或高水位。可能重复、丢失或与其他响应交错。客户端只按本连接和请求 rid 接受 PAGE。提示只触发拉取，不能充当已读、送达或本地提交证明。

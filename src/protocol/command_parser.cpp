@@ -101,6 +101,18 @@ bool valid_cid(json::string_view cid)
     return true;
 }
 
+std::optional<std::int64_t> decimal(const json::string* text, bool allow_zero)
+{
+    if (!text || text->empty()) return std::nullopt;
+    if (allow_zero && *text == "0") return 0;
+    if (text->front() < '1' || text->front() > '9') return std::nullopt;
+    std::int64_t id;
+    const auto end = text->data() + text->size();
+    auto parsed = std::from_chars(text->data(), end, id);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
+    return id;
+}
+
 CommandResult parse_envelope(const json::object& object)
 {
     const auto* field = object.if_contains("rid");
@@ -118,21 +130,22 @@ CommandResult parse_envelope(const json::object& object)
     }
     const auto* field_type = object.if_contains("type");
     const auto* type = field_type ? field_type->if_string() : nullptr;
+    auto string_field = [&](const char* key) {
+        const auto* value = object.if_contains(key);
+        return value ? value->if_string() : nullptr;
+    };
+    if (type && *type == "SYNC" && object.size() == 5) {
+        auto after = decimal(string_field("after"), true);
+        auto limit = object.if_contains("limit");
+        if (after && limit && limit->is_int64() && limit->as_int64() >= 1 && limit->as_int64() <= 50)
+            return Sync{std::move(request_id), *after, limit->as_int64()};
+    }
     if (type && *type == "SEND_DM" && object.size() == 6) {
-        auto string_field = [&](const char* key) {
-            const auto* value = object.if_contains(key);
-            return value ? value->if_string() : nullptr;
-        };
-        auto cid = string_field("cid"), to = string_field("to"), text = string_field("text");
-        if (cid && valid_cid(*cid) && text && !text->empty() && text->size() <= 4096 &&
-            to && !to->empty() && to->front() >= '1' && to->front() <= '9') {
-            std::int64_t id;
-            const auto end = to->data() + to->size();
-            auto parsed = std::from_chars(to->data(), end, id);
-            if (parsed.ec == std::errc{} && parsed.ptr == end)
-                return DirectMessage{std::move(request_id), {cid->data(), cid->size()},
-                                     {text->data(), text->size()}, id};
-        }
+        auto cid = string_field("cid"), text = string_field("text");
+        auto to = decimal(string_field("to"), false);
+        if (cid && valid_cid(*cid) && text && !text->empty() && text->size() <= 4096 && to)
+            return DirectMessage{std::move(request_id), {cid->data(), cid->size()},
+                                 {text->data(), text->size()}, *to};
     }
     if (type && (*type == "REGISTER" || *type == "LOGIN") && object.size() == 5) {
         const auto* n = object.if_contains("name");

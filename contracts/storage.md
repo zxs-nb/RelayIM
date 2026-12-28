@@ -75,3 +75,11 @@ M03 空账本按顺序追加 `001_users.sql`、`002_inbox_head.sql`，全新安�
 2. 新事务先核实目标用户，再插 messages。按 uid 锁定 inbox_head，缺行或 last_seq 已到有符号 BIGINT 最大值时报警并回滚。按上文 SQL 形状递增，实际以同租约的 `INSERT ... SELECT uid,last_seq,LAST_INSERT_ID() FROM inbox_head WHERE uid=...` 写入。此时锁仍在，读到的值等于旧值加一。两次 INSERT 之间不得穿插其他自增写入。三次写入都要求影响一行。
 3. 只有消息 INSERT 的重复键且回滚确认后，才重新租借并按发送键查证。未查到返回 TEMPORARY。收件箱约束错误不能转成成功。目标不存在也要在回滚后复查历史键。死锁或锁等待超时在回滚确认后最多重试两次。提交结果不明返回 UNKNOWN。mid 允许有空洞。
 4. CLI 的 `build/cli/<profile>.sqlite3` 只实现 pending，账号键为登录名与服务端 uid 用冒号连接。每个独立实验库使用不同 profile。SQLite 本地事务提交后才发包，核对 v、rid、cid 和正十进制 mid，再将同账号原键标为 stored。已确认的 mid 不可改写。错误或中断保留原记录，不自动换键或跨账号重发。文件是明文实验数据，保留用于恢复，不得提交或附到日志。
+
+## M06 本地接收与恢复
+
+MySQL 仍用 004 账本，按上文分页 SQL 绑定会话 uid、after 和 limit+1。在同一条查询中读已提交的消息与关联行。不删除服务端历史，不存设备游标。
+
+CLI 在原 profile 文件上按需建表，保留 pending。received 的列为 account、seq、mid、sender、kind、target、body。seq 与 progress.last_seq 使用 SQLite INTEGER，其余字段为 TEXT。账号键沿用 M05。换库或换设备必须使用独立 profile。
+
+每次按本地已提交游标请求。用 BEGIN IMMEDIATE 串行本地写入，核对从请求 after+1 开始的每一项、目标账号、条数与 next。覆盖旧范围时逐项核对全部载荷。新行必须同时通过 (account,seq) 主键与 (account,mid) 唯一约束。只在整页成功且新进度更大时更新 progress，同一事务提交。空页、重复页不得回退进度。缺口或映射冲突整页回滚，保留原游标重试，持续失败提示检查。history 只展示已落地的序号与标识，不打印正文。

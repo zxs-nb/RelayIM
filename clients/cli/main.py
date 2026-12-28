@@ -1,6 +1,6 @@
 """回环实验客户端。只从关闭回显的终端采集测试口令。"""
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
 import sqlite3
 import getpass
 from pathlib import Path
@@ -13,13 +13,14 @@ import warnings
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import wire
 import outbox
+import inbox
 
-HELP = "register NAME | login NAME | dm UID [TEXT] | retry CID | pending | status | ping | help | quit"
+HELP = "register NAME | login NAME | dm UID [TEXT] | retry CID | pending | sync [LIMIT] | history | status | ping | help | quit"
 ERRORS = {"BAD_REQUEST", "AUTH_FAILED", "NAME_TAKEN", "ALREADY_LOGGED_IN",
           "BUSY", "TEMPORARY", "UNKNOWN", "UNSUPPORTED_VERSION"}
 
 
-def request(sock, kind, name=None):
+def request(sock, kind, name=None, receiver=None):
     rid = secrets.token_hex(8)
     msg = dict(v=1, type=kind, rid=rid)
     if name is not None:
@@ -31,7 +32,7 @@ def request(sock, kind, name=None):
             return None
         msg.update(name=name, password=password)
     sock.sendall(wire.encode(msg))
-    reply = wire.read_one(sock)
+    reply = receiver.read_reply(sock, rid) if receiver else wire.read_one(sock)
     if not isinstance(reply, dict) or reply.get("rid") != rid or reply.get("v") != 1:
         raise ValueError
     result = reply.get("type")
@@ -56,14 +57,26 @@ def request(sock, kind, name=None):
 
 
 def interact(sock, profile):
+    with ExitStack() as resources:
+        command_loop(sock, profile, resources)
+
+
+def command_loop(sock, profile, resources):
     state = "anonymous"
-    account = None
-    path = Path(__file__).resolve().parents[2] / "build" / "cli" / (profile + ".sqlite3")
+    receiver = None
     print(f"profile={profile}  {HELP}")
     while True:
         print("relay> ", end="", flush=True)
-        while not select.select([sys.stdin], [], [], 20)[0]:
-            if not request(sock, "PING"):
+        while True:
+            if receiver and not receiver.wait():
+                receiver.pull(sock)
+            ready, _, _ = select.select([sys.stdin, sock] if receiver else [sys.stdin],
+                                        [], [], receiver.wait() if receiver else 20)
+            if sock in ready:
+                receiver.notice(wire.read_one(sock))
+            if sys.stdin in ready:
+                break
+            if not receiver and not request(sock, "PING"):
                 raise ValueError
         line = sys.stdin.readline()
         args = line.split()
@@ -72,40 +85,55 @@ def interact(sock, profile):
         if args == ["help"]:
             print(HELP)
         elif args in (["status"], ["ping"]):
-            pong = request(sock, "PING")
+            pong = request(sock, "PING", receiver=receiver)
             if pong:
-                print(pong, state if args == ["status"] else "")
+                detail = state + (" " + receiver.summary() if receiver else "")
+                print(pong, detail if args == ["status"] else "")
         elif (len(args) == 2 and args[0] in ("register", "login")
               and re.fullmatch(r"[a-z0-9_]{3,32}", args[1])):
-            result = request(sock, args[0].upper(), args[1])
+            result = request(sock, args[0].upper(), args[1], receiver)
             if args[0] == "login" and result:
                 uid, state = result
                 account = f"{args[1]}:{uid}"
+                path = Path(__file__).resolve().parents[2] / "build" / "cli" / (profile + ".sqlite3")
+                db = resources.enter_context(closing(outbox.open_db(path)))
+                receiver = inbox.Inbox(db, account)
+                receiver.pull(sock)
+        elif args and args[0] in ("sync", "history"):
+            if not receiver:
+                print("请先登录")
+            elif args == ["history"]:
+                receiver.history()
+            elif args == ["sync"] or (len(args) == 2 and args[0] == "sync"
+                                      and re.fullmatch(r"[1-9]|[1-4][0-9]|50", args[1])):
+                receiver.pull(sock, int(args[1]) if len(args) == 2 else 20, verbose=True)
+            else:
+                print(HELP)
         elif args and args[0] in ("dm", "retry", "pending"):
-            if not account:
+            if not receiver:
                 print("请先登录")
                 continue
-            with closing(outbox.open_db(path)) as db:
-                if args == ["pending"]:
-                    keys = outbox.pending(db, account)
-                    print(f"pending={len(keys)}", *keys)
-                elif args[0] == "retry" and len(args) == 2:
-                    outbox.send(sock, db, account, args[1])
-                else:
-                    match = re.fullmatch(r"dm ([0-9]+)(?: (.*))?", line.rstrip("\n"))
-                    if not match or not outbox.valid_id(match[1]):
-                        print(HELP)
-                        continue
-                    body = match[2]
-                    if body is None:
-                        with warnings.catch_warnings():
-                            warnings.simplefilter("error", getpass.GetPassWarning)
-                            body = getpass.getpass("Text: ")
-                    if not 1 <= len(body.encode()) <= 4096:
-                        print("正文需为 1 至 4096 字节")
-                        continue
-                    cid = outbox.enqueue(db, account, match[1], body)
-                    outbox.send(sock, db, account, cid)
+            db, account = receiver.db, receiver.account
+            if args == ["pending"]:
+                keys = outbox.pending(db, account)
+                print(f"pending={len(keys)}", *keys)
+            elif args[0] == "retry" and len(args) == 2:
+                outbox.send(sock, db, account, args[1], receiver)
+            else:
+                match = re.fullmatch(r"dm ([0-9]+)(?: (.*))?", line.rstrip("\n"))
+                if not match or not outbox.valid_id(match[1]):
+                    print(HELP)
+                    continue
+                body = match[2]
+                if body is None:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("error", getpass.GetPassWarning)
+                        body = getpass.getpass("Text: ")
+                if not 1 <= len(body.encode()) <= 4096:
+                    print("正文需为 1 至 4096 字节")
+                    continue
+                cid = outbox.enqueue(db, account, match[1], body)
+                outbox.send(sock, db, account, cid, receiver)
         else:
             print(HELP)
 
@@ -126,7 +154,7 @@ def main():
             sock.settimeout(15)
             interact(sock, args.profile)
     except sqlite3.Error:
-        sys.exit("待发箱操作失败，检查磁盘空间和权限，重新登录后核对 pending")
+        sys.exit("本地数据库操作失败，检查磁盘空间和权限，重新登录后核对 pending")
     except (EOFError, OSError, ValueError, TypeError, getpass.GetPassWarning, KeyboardInterrupt):
         sys.exit("输入或连接中断，请重新连接并核对账号状态与 pending")
 
