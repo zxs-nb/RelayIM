@@ -31,6 +31,15 @@ public:
         });
     }
 
+    // 在同一租约继续下一步前检验 SQL 后置条件。返回 false 时整笔回滚。
+    Statement require(std::function<bool(const boost::mysql::results&)> check) &&
+    {
+        check_ = std::move(check);
+        return std::move(*this);
+    }
+
+    bool accepts(const boost::mysql::results& result) const { return !check_ || check_(result); }
+
     void execute(boost::mysql::any_connection& connection, boost::mysql::results& result,
                  Clock::time_point deadline, Handler done) const
     {
@@ -42,6 +51,7 @@ private:
                                       Clock::time_point, Handler)>;
     explicit Statement(Execute execute) : execute_(std::move(execute)) {}
     Execute execute_;
+    std::function<bool(const boost::mysql::results&)> check_;
 };
 
 enum class TxPhase { acquire, isolation, begin, statement, commit };
@@ -50,6 +60,7 @@ struct TransactionResult {
     DbError error;
     TxPhase phase = TxPhase::acquire;
     std::size_t statement_index = 0; // 从零起算，仅在 phase == statement 时有意义
+    bool check_failed = false;
     bool rollback_confirmed = false;
     boost::system::error_code rollback_error;
     std::vector<boost::mysql::results> results; // 仅提交确认后交付

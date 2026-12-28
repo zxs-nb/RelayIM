@@ -66,3 +66,12 @@ WHERE h.uid=@receiver GROUP BY h.uid,h.last_seq;
 M03 空账本按顺序追加 `001_users.sql`、`002_inbox_head.sql`，全新安装同样先执行 000 引导。迁移完整后再启动认证。旧清单访问新账本会被拒绝，保留新清单及实验卷，不回删版本行。M03 手册中的零业务版本为该模块基线的观察值。
 
 注册在同一租约和事务内先向 users 插入账号名、libsodium 编码哈希及 UTC_TIMESTAMP(6)，再以该连接的 LAST_INSERT_ID() 插入 inbox_head，last_seq 默认 0。以第一条 INSERT 返回的自增值作为响应 uid。失败回滚可能留下自增间隙。名字冲突由 uq_users_name 裁决，只有第一条写出现重复键才映射为 NAME_TAKEN。登录按名字读取 uid 与二进制哈希，归还租约后执行校验。此版本仅产生和接受当前交互档参数，变更参数前需安排兼容读取与升级。
+
+## M05 私聊迁移和原子写入
+
+在 002 之后追加 [003_messages](../db/migrations/003_messages.sql) 和 [004_inbox](../db/migrations/004_inbox.sql)。只新增表，保留账号和初始头行。旧迁移清单拒绝新账本，回退节点时保留四版清单与数据卷。无双写或历史回填。
+
+1. 在主库按 uq_messages_sender_cid 查已提交结果。UUID_TO_BIN 使用默认字节序，body 以二进制参数绑定。命中时按 kind、target_id 和完整字节比较。未命中仍由唯一索引仲裁。
+2. 新事务先核实目标用户，再插 messages。按 uid 锁定 inbox_head，缺行或 last_seq 已到有符号 BIGINT 最大值时报警并回滚。按上文 SQL 形状递增，实际以同租约的 `INSERT ... SELECT uid,last_seq,LAST_INSERT_ID() FROM inbox_head WHERE uid=...` 写入。此时锁仍在，读到的值等于旧值加一。两次 INSERT 之间不得穿插其他自增写入。三次写入都要求影响一行。
+3. 只有消息 INSERT 的重复键且回滚确认后，才重新租借并按发送键查证。未查到返回 TEMPORARY。收件箱约束错误不能转成成功。目标不存在也要在回滚后复查历史键。死锁或锁等待超时在回滚确认后最多重试两次。提交结果不明返回 UNKNOWN。mid 允许有空洞。
+4. CLI 的 `build/cli/<profile>.sqlite3` 只实现 pending，账号键为登录名与服务端 uid 用冒号连接。每个独立实验库使用不同 profile。SQLite 本地事务提交后才发包，核对 v、rid、cid 和正十进制 mid，再将同账号原键标为 stored。已确认的 mid 不可改写。错误或中断保留原记录，不自动换键或跨账号重发。文件是明文实验数据，保留用于恢复，不得提交或附到日志。

@@ -6,6 +6,7 @@
 #include <boost/json/parse.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <set>
 #include <utility>
@@ -86,6 +87,20 @@ bool valid_rid(json::string_view rid) noexcept
         });
 }
 
+bool valid_cid(json::string_view cid)
+{
+    if (cid.size() != 36 || cid[14] != '4' || std::string_view("89ab").find(cid[19]) == std::string_view::npos)
+        return false;
+    for (std::size_t i = 0; i < cid.size(); ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (cid[i] != '-') return false;
+        } else if (!(cid[i] >= '0' && cid[i] <= '9') && !(cid[i] >= 'a' && cid[i] <= 'f')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 CommandResult parse_envelope(const json::object& object)
 {
     const auto* field = object.if_contains("rid");
@@ -103,6 +118,22 @@ CommandResult parse_envelope(const json::object& object)
     }
     const auto* field_type = object.if_contains("type");
     const auto* type = field_type ? field_type->if_string() : nullptr;
+    if (type && *type == "SEND_DM" && object.size() == 6) {
+        auto string_field = [&](const char* key) {
+            const auto* value = object.if_contains(key);
+            return value ? value->if_string() : nullptr;
+        };
+        auto cid = string_field("cid"), to = string_field("to"), text = string_field("text");
+        if (cid && valid_cid(*cid) && text && !text->empty() && text->size() <= 4096 &&
+            to && !to->empty() && to->front() >= '1' && to->front() <= '9') {
+            std::int64_t id;
+            const auto end = to->data() + to->size();
+            auto parsed = std::from_chars(to->data(), end, id);
+            if (parsed.ec == std::errc{} && parsed.ptr == end)
+                return DirectMessage{std::move(request_id), {cid->data(), cid->size()},
+                                     {text->data(), text->size()}, id};
+        }
+    }
     if (type && (*type == "REGISTER" || *type == "LOGIN") && object.size() == 5) {
         const auto* n = object.if_contains("name");
         const auto* p = object.if_contains("password");

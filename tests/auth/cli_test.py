@@ -54,10 +54,10 @@ def scripted_client():
 
 
 class Terminal:
-    def __init__(self, port, script, inputs):
+    def __init__(self, port, script, inputs, profile="lab"):
         self.inputs = inputs
         self.master, slave = pty.openpty()
-        args = ([str(CLI), "--port", port, "--profile", "lab"] if port
+        args = ([str(CLI), "--port", port, "--profile", profile] if port
                 else [__file__, "--script", *script.split()])
         try:
             self.process = subprocess.Popen([sys.executable, "-B", *args], stdin=slave,

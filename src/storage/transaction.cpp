@@ -57,6 +57,11 @@ private:
             next_statement();
             break;
         case TxPhase::statement:
+            if (!statements_[result_.statement_index].accepts(result_.results[result_.statement_index])) {
+                result_.check_failed = true;
+                fail(asio::error::invalid_argument, true);
+                return;
+            }
             ++result_.statement_index;
             next_statement();
             break;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +10,11 @@ namespace relayim::protocol {
 
 struct Ping {
     std::string rid;
+};
+
+struct DirectMessage {
+    std::string rid, cid, text;
+    std::int64_t to;
 };
 
 struct AuthCommand {
@@ -32,7 +38,7 @@ struct CommandError {
     bool close_connection() const noexcept { return code != CommandErrorCode::bad_request; }
 };
 
-using CommandResult = std::variant<Ping, AuthCommand, CommandError>;
+using CommandResult = std::variant<Ping, AuthCommand, DirectMessage, CommandError>;
 
 class CommandParser {
 public:

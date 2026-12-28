@@ -57,3 +57,11 @@ REGISTER 若丢回复，尝试用原凭据登录确认，禁止把 NAME_TAKEN �
 - 两个认证命令的字段恰为 v、type、rid、name、password，长度按 JSON 解码后的字节计。REGISTERED 仅确认账号和初始头行已提交，连接仍匿名。并发同名的冲突请求返回 NAME_TAKEN。
 - 登录失败时，未知账号和口令不符都返回不可重试的 AUTH_FAILED，连接仍可用新 rid 再次尝试。成功后 uid 是正十进制字符串，node 在单节点实验为 A。已登录连接再次请求 LOGIN 或 REGISTER 均返回 ALREADY_LOGGED_IN。断开后新连接从匿名开始。
 - 同连接按序执行。认证期间请保持连接双向打开，已经收到 FIN 的连接放弃迟到的认证结果。注册 SQL 开始后若丢失响应，账号可能已提交，按原凭据登录核对。连接身份只在当前节点、当前会话上有效。实验 TCP 只在本机回环使用，禁止输入真实账号口令。
+
+## M05 私聊提交
+
+沿用 v1 帧、端口和认证方式。M04 节的命令集合是当时的基线。本版另识别 SEND_DM，仍未接入 SYNC、CHANGED 或群聊。旧节点不会处理私聊，升级时先完成迁移，再更新节点。
+
+- 请求字段恰为 v、type、rid、cid、to、text。非法字段（含额外身份字段）返回 BAD_REQUEST。合法但未登录的请求返回 AUTH_REQUIRED。发送者只取本连接已登录的 uid。
+- 新键自发返回 FORBIDDEN，目标未注册返回 NOT_FOUND。历史键先核对 kind、目标和解码后正文的全部 UTF-8 字节。相同则以本次 rid 返回原 STORED(cid,mid)，不同返回 IDEMPOTENCY_CONFLICT，即使新目标是本人或不存在。以上错误均不可自动重试。
+- STORED 只确认主库已提交。断线可能发生在提交前或提交后。BUSY、TEMPORARY、UNKNOWN 均可退避重试，使用新 rid 和原 cid、原目标、原文。UNKNOWN 不表明事务已回滚。重连须重新登录同一账号。没有接收端已读或送达保证。

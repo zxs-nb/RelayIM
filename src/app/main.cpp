@@ -1,6 +1,7 @@
 #include "net/listener.hpp"
 #include "app/lab.hpp"
 #include "auth/mysql_users.hpp"
+#include "message/mysql_message_store.hpp"
 #include "storage/mysql_runtime.hpp"
 #include <boost/asio/signal_set.hpp>
 #include <charconv>
@@ -65,6 +66,8 @@ struct LabAuth {
     relayim::auth::MySqlUsers users{runtime};
     relayim::auth::CpuPool cpu{2, 8};
     relayim::auth::AuthService service{cpu, users};
+    relayim::message::MySqlMessageStore store{runtime};
+    relayim::message::SendMessage messages{store};
 };
 
 class ServerApp {
@@ -73,7 +76,8 @@ public:
         : auth_(options.auth ? std::make_unique<LabAuth>(io_) : nullptr),
           directory_(std::make_shared<SessionDirectory>(options.limits.node_bytes)),
           listener_(std::make_shared<Listener>(io_, options.port, directory_, options.limits,
-                                               auth_ ? &auth_->service : nullptr)),
+                                               auth_ ? &auth_->service : nullptr,
+                                               auth_ ? &auth_->messages : nullptr)),
           threads_(options.threads)
     {
     }

@@ -43,6 +43,8 @@ void exercise()
     observer.connect(params);
     mysql::results result;
     auto reset = [&] {
+        observer.execute("DROP TABLE IF EXISTS inbox", result);
+        observer.execute("DROP TABLE IF EXISTS messages", result);
         observer.execute("DROP TABLE IF EXISTS inbox_head", result);
         observer.execute("DROP TABLE IF EXISTS users, relayim_schema_migrations", result);
     };
@@ -52,8 +54,8 @@ void exercise()
         require(report.applied == applied && report.already_applied == previous, "migration count");
     };
     reset();
-    install(source, 2, 0);
-    install(source, 0, 2);
+    install(source, 4, 0);
+    install(source, 0, 4);
     reset();
     TempDir fixture;
     auto include = [&](const char* name) { fs::copy_file(source / name, fs::path(fixture.path) / name); };
@@ -83,13 +85,16 @@ void exercise()
     require(replies[0].first == Status::temporary, "missing head table should fail");
     observer.execute("SELECT COUNT(*) FROM users", result);
     require(result.rows()[0][0] == mysql::field_view(0), "orphan user");
-    install(source, 1, 1);
+    include("002_inbox_head.sql");
+    install(fixture.path, 1, 1);
     replies.clear();
     create();
     create();
     wait(2);
     if (replies[1].first == Status::ok) std::swap(replies[0], replies[1]);
     require(replies[0].first == Status::ok && replies[1].first == Status::name_taken, "race");
+    install(source, 2, 2);
+    install(source, 0, 4);
     observer.execute(mysql::with_params(
         "SELECT u.uid,h.last_seq,LEFT(u.pass_hash,10)=BINARY '$argon2id$',"
         "(SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM inbox_head) "
@@ -135,7 +140,7 @@ void exercise()
     runtime.stop();
     io.run();
     reset();
-    std::cout << "fresh=2 upgrade=1+1 rollback=0 race=OK+NAME_TAKEN users=1 heads=1 seq=0\n";
+    std::cout << "fresh=4 upgrade=1+1+2 rollback=0 race=OK+NAME_TAKEN users=1 heads=1 seq=0\n";
     std::cout << "index=uq_users_name login=OK nul=OK failures=uniform pending=4+BUSY\n";
 }
 }

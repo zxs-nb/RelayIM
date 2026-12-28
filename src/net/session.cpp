@@ -1,5 +1,6 @@
 #include "net/session.hpp"
 #include "auth/auth_service.hpp"
+#include "message/send_message.hpp"
 #include "protocol/command_parser.hpp"
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/post.hpp>
@@ -30,10 +31,11 @@ struct Session::Frame {
 
 Session::Session(asio::ip::tcp::socket socket, std::uint64_t id,
                  std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer,
-                 auth::AuthService* auth)
+                 auth::AuthService* auth, message::SendMessage* messages)
     : socket_(std::move(socket)), strand_(asio::make_strand(socket_.get_executor())),
       timer_(strand_), id_(id), directory_(std::move(directory)), limits_(limits),
-      budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer)), auth_(auth)
+      budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer)), auth_(auth),
+      messages_(messages)
 {
 }
 
@@ -101,6 +103,8 @@ void Session::respond()
 {
     auto cmd = protocol::CommandParser::parse(body_);
     std::fill(body_.begin(), body_.end(), '\0');
+    if (auto dm = std::get_if<protocol::DirectMessage>(&cmd))
+        return direct_message(std::move(*dm));
     if (auto login = std::get_if<protocol::AuthCommand>(&cmd))
         return authenticate(std::move(*login));
     boost::json::object reply{{"v", 1}};
@@ -118,6 +122,50 @@ void Session::respond()
         reply["retryable"] = false;
     }
     reply_body(boost::json::serialize(reply), terminal);
+}
+
+void Session::direct_message(protocol::DirectMessage cmd)
+{
+    if (!uid_ || !messages_) {
+        return reply_body(boost::json::serialize(boost::json::object{
+            {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid},
+            {"code", uid_ ? "TEMPORARY" : "AUTH_REQUIRED"}, {"retryable", uid_ != 0}}));
+    }
+    arm(limits_.idle);
+    message::Intent intent{uid_, cmd.to, cmd.cid, std::move(cmd.text)};
+    messages_->start(std::move(intent),
+        [weak = weak_from_this(), executor = strand_, uid = uid_, rid = std::move(cmd.rid),
+         cid = std::move(cmd.cid)](message::Result result) {
+            asio::post(executor, [weak, uid, rid, cid, result] {
+                auto self = weak.lock();
+                if (self && self->state_ == State::open && self->gate_ == Gate::accepting && self->uid_ == uid)
+                    self->message_result(rid, cid, result);
+            });
+        });
+}
+
+void Session::message_result(const std::string& rid, const std::string& cid, message::Result result)
+{
+    using message::Status;
+    boost::json::object reply{{"v", 1}, {"rid", rid}};
+    if (result.status == Status::stored) {
+        reply["type"] = "STORED";
+        reply["cid"] = cid;
+        reply["mid"] = std::to_string(result.mid);
+    } else {
+        reply["type"] = "ERROR";
+        switch (result.status) {
+        case Status::conflict: reply["code"] = "IDEMPOTENCY_CONFLICT"; break;
+        case Status::forbidden: reply["code"] = "FORBIDDEN"; break;
+        case Status::not_found: reply["code"] = "NOT_FOUND"; break;
+        case Status::busy: reply["code"] = "BUSY"; break;
+        case Status::unknown: reply["code"] = "UNKNOWN"; break;
+        default: reply["code"] = "TEMPORARY"; break;
+        }
+        reply["retryable"] = result.status != Status::conflict && result.status != Status::forbidden &&
+                             result.status != Status::not_found;
+    }
+    reply_body(boost::json::serialize(reply));
 }
 
 void Session::authenticate(protocol::AuthCommand cmd)
