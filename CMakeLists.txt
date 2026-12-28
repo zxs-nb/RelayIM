@@ -307,7 +307,7 @@ endforeach()
 add_test(NAME hint_queue COMMAND hint_queue)
 set_tests_properties(hint_queue PROPERTIES LABELS M07 TIMEOUT 10)
 if(RELAYIM_TEST_MYSQL)
-    foreach(case IN ITEMS A B C)
+    foreach(case IN ITEMS A B C fragment mixed)
         add_test(NAME cluster_${case} COMMAND Python3::Interpreter -B tests/cluster/cluster.py
             ${case} $<TARGET_FILE:relay-server> $<TARGET_FILE:db_migrate>)
         set_tests_properties(cluster_${case} PROPERTIES LABELS M07 TIMEOUT 75

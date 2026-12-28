@@ -5,11 +5,14 @@
 #include <boost/asio/strand.hpp>
 #include <boost/redis/connection.hpp>
 #include <boost/redis/response.hpp>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <ostream>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace relayim::notify {
 namespace asio = boost::asio;
@@ -19,6 +22,41 @@ using namespace std::chrono_literals;
 
 namespace {
 constexpr std::string_view channel = "relay.v1.changed";
+
+// async_receive2 唤醒时，解析器可能已开始下一条。只有 on_done 能提交整条响应。
+struct PushBuffer {
+    struct Push {
+        std::array<redis::resp3::node, 4> nodes;
+        std::size_t size = 0;
+        bool error = false;
+    };
+
+    Push current;
+    std::vector<Push> ready;
+};
+
+struct PushAdapter {
+    PushBuffer& buffer;
+
+    void on_init() { buffer.current = {}; }
+
+    void on_node(const redis::resp3::node_view& node, error_code&)
+    {
+        using redis::resp3::type;
+        auto& push = buffer.current;
+        if (node.data_type == type::simple_error || node.data_type == type::blob_error)
+            push.error = true;
+
+        // 固定频道、消息类型和十进制 uid 均不超过 19 字节。越界仍读到整条结束。
+        auto index = push.size++;
+        if (index < push.nodes.size() && node.value.size() <= 19 && !push.error)
+            push.nodes[index] = {node.data_type, node.aggregate_size, node.depth, std::string(node.value)};
+    }
+
+    void on_done() { buffer.ready.push_back(std::move(buffer.current)); }
+};
+
+PushAdapter boost_redis_adapt(PushBuffer& buffer) noexcept { return {buffer}; }
 
 redis::logger count_errors(std::size_t& errors)
 {
@@ -96,19 +134,12 @@ struct RedisNotifier::Impl {
     {
         subscriber.async_receive2([this](error_code ec) {
             if (sub_stopped) return;
-            if (ec || !pushes) {
-                ++sub_errors;
-                pushes = {};
-            } else {
-                auto& batch = pushes.value();
-                // 一次唤醒可能交付多条 push。按根节点切分，坏帧不影响下一条。
-                for (std::size_t i = 0; i < batch.size();) {
-                    auto first = i++;
-                    while (i < batch.size() && batch[i].depth != 0) ++i;
-                    if (!consume(&batch[first], i - first)) ++invalid;
-                }
-                batch.clear();
+            if (ec) ++sub_errors;
+            for (const auto& push : pushes.ready) {
+                if (push.error) ++sub_errors;
+                else if (!consume(push.nodes.data(), push.size)) ++invalid;
             }
+            pushes.ready.clear();
             receive();
         });
     }
@@ -158,7 +189,7 @@ struct RedisNotifier::Impl {
     std::size_t subscriptions = 0, received = 0, invalid = 0, sub_errors = 0;
     redis::request request;
     redis::response<std::int64_t> reply;
-    redis::generic_response pushes;
+    PushBuffer pushes;
     redis::connection publisher, subscriber;
 };
 

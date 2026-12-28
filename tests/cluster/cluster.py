@@ -1,10 +1,11 @@
 """M07 双节点真实测试。Redis 只使用本次子进程的私有套接字。"""
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 import os
 from pathlib import Path
 import re
 import secrets
 import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from reverse import call, page, register, require, wire
 from integration import Terminal
 
 CHANNEL = "relay.v1.changed"
+BURST = 128
 
 
 def wait_for(predicate):
@@ -54,9 +56,9 @@ class Redis:
 
 
 @contextmanager
-def node(binary, name, redis, case):
+def node(binary, name, path, case):
     proc = subprocess.Popen([binary, "--auth", "1", "--port", "0", "--threads", "4",
-                             "--node", name, "--redis-socket", redis.path],
+                             "--node", name, "--redis-socket", path],
                             stdout=subprocess.PIPE, text=True)
     try:
         match = re.fullmatch(r"listening=127\.0\.0\.1:(\d+) threads=4\n", proc.stdout.readline())
@@ -71,14 +73,19 @@ def node(binary, name, redis, case):
             proc.kill()
             proc.wait()
             raise
-    print(name, log.strip())
+        print(name, log.strip(), flush=True)
     require(proc.returncode == 0 and "active=0 bytes=0" in log, "node drain")
     counters = dict(re.findall(r"(\w+)=(\d+)", log))
     require(int(counters["subscriptions"]) >= 1 and int(counters["received"]) >= 1,
             "receive loop inactive")
+    if case in ("B", "C"):
+        require(int(counters["subscriptions"]) >= 2, "no resubscription")
     if case == "C":
-        require(int(counters["subscriptions"]) >= 2 and int(counters["invalid"]) >= 4,
-                "no resubscription or parser not rejecting malformed hints")
+        require(int(counters["received"]) == BURST + 3 and int(counters["invalid"]) == 4,
+                "lost or misclassified push")
+    if case in ("fragment", "mixed"):
+        require(counters["received"] == "2" and counters["invalid"] == "0"
+                and int(counters["sub_errors"]) == int(case == "mixed"), "push counters")
     if case == "B" and name == "A":
         require(int(counters["publish_failures"]) > 0, "failure not observed")
 
@@ -166,12 +173,13 @@ def reconnect(a, b, redis):
             require(redis.command("PUBLISH", CHANNEL, bad) == "2", "test publication")
         require(not select.select([s, r, other], [], [], 0.3)[0], "unexpected hint")
         # 单次事务批量推送，验证一次唤醒可能对应多条消息，并在后续断线前读完。
-        commands = ["MULTI", *([f"PUBLISH {CHANNEL} {target}"] * 32), "EXEC"]
+        commands = ["MULTI", *([f"PUBLISH {CHANNEL} {target}"] * BURST), "EXEC"]
         replies = subprocess.check_output(["redis-cli", "-s", redis.path, "--raw"],
                                           input="\n".join(commands) + "\n", text=True, timeout=4)
-        require(replies.splitlines() == ["OK"] + ["QUEUED"] * 32 + ["2"] * 32, "burst")
+        require(replies.splitlines() == ["OK"] + ["QUEUED"] * BURST + ["2"] * BURST, "burst")
         for sock in (r, other):
-            for _ in range(32):
+            for i in range(BURST):
+                require(select.select([sock], [], [], 3)[0], f"burst only {i}/{BURST}")
                 require(wire.read_one(sock) == dict(v=1, type="CHANGED"), "lost batch hint")
             require(not page(sock, 0)["items"], "hint advanced state")
         require(redis.command("CLIENT", "KILL", "TYPE", "pubsub") == "2", "disconnect")
@@ -182,19 +190,65 @@ def reconnect(a, b, redis):
                 require(wire.read_one(sock) == dict(v=1, type="CHANGED"), "missing cross-node CHANGED")
                 require([row["mid"] for row in page(sock, n)["items"]] == [str(mid)], "bad PAGE")
         require(not select.select([s], [], [], 0.2)[0], "misrouted hint")
-        print("C no polling, reconnect=2 devices=2 burst=32 hints=6 invalid=4")
+        print(f"C no polling, reconnect=2 devices=2 burst={BURST} hints=6 invalid=4")
         redis.stop()  # 在重连和待收状态下关节点。
+
+
+def controlled_pushes(binary, path, case):
+    # 私有 Unix 套接字只模拟 Redis，认证、节点和客户端读写均走真实链路。
+    def bulk(value):
+        return b"$%d\r\n%s\r\n" % (len(value), value)
+
+    channel = bulk(CHANNEL.encode())
+    hello = b"*2\r\n" + bulk(b"HELLO") + bulk(b"3")
+    subscribe = b"*2\r\n" + bulk(b"SUBSCRIBE") + channel
+    with socket.socket(socket.AF_UNIX) as listener, ExitStack() as peers:
+        listener.bind(path)
+        listener.listen(2)
+        listener.settimeout(4)
+        with node(binary, "B", path, case) as port:
+            connections = [peers.enter_context(listener.accept()[0]) for _ in range(2)]
+            for conn in connections:
+                conn.settimeout(4)
+                require(wire.exact(conn, len(hello)) == hello, "expected HELLO 3")
+                conn.sendall(b"%0\r\n")
+            ready, _, _ = select.select(connections, [], [], 4)
+            require(len(ready) == 1, "expected one subscriber")
+            sub = ready[0]
+            require(wire.exact(sub, len(subscribe)) == subscribe, "wrong channel")
+            sub.sendall(b">3\r\n" + bulk(b"subscribe") + channel + b":1\r\n")
+            receiver, target = register(port)
+            with wire.connect(port) as client:
+                call(client, "LOGIN", "LOGGED_IN", **receiver)
+                prefix = b">3\r\n" + bulk(b"message") + channel
+                tail = bulk(target.encode())
+                if case == "fragment":
+                    # 一次写入完整第一条和第二条前三个节点，等首帧到达再补齐 uid。
+                    sub.sendall(prefix + tail + prefix)
+                else:
+                    sub.sendall(prefix + tail + b"-ERR test\r\n" + prefix + tail)
+                require(select.select([client], [], [], 1)[0], f"{case} only 0/2")
+                require(wire.read_one(client) == dict(v=1, type="CHANGED"), "first hint")
+                if case == "fragment":
+                    sub.sendall(tail)
+                require(select.select([client], [], [], 1)[0], f"{case} only 1/2")
+                require(wire.read_one(client) == dict(v=1, type="CHANGED"), "second hint")
+                require(not page(client, 0)["items"], "hint advanced state")
+                print(f"{case} client_got=2")
 
 
 if __name__ == "__main__":
     case, binary, migrate = sys.argv[1:]
     subprocess.run([migrate, "db/migrations"], timeout=20, check=True)
     with tempfile.TemporaryDirectory(dir="build") as directory:
+        if case in ("fragment", "mixed"):
+            controlled_pushes(binary, str(Path(directory).resolve() / "peer.sock"), case)
+            sys.exit(0)
         redis = Redis(directory)
         try:
             if case != "C":
                 redis.start()
-            with node(binary, "A", redis, case) as a, node(binary, "B", redis, case) as b:
+            with node(binary, "A", redis.path, case) as a, node(binary, "B", redis.path, case) as b:
                 if case == "C":
                     redis.start()
                 redis.ready()
