@@ -16,6 +16,7 @@
 |M07|`cc5c123aa960a4fbf6c768bcc44ac225122b255e`|[M07-r2.md](../review/M07-r2.md)|[M07 技术文档](M07.md)|[M07 面试资料](M07-interview.md)|
 |M08|`b16fcaebac4c1075e85a49a4ff5b6536206e1183`|[M08-r2.md](../review/M08-r2.md)|[M08 技术文档](M08.md)|[M08 面试资料](M08-interview.md)|
 |M09|`ccc14ec25c28324934a73fa540858c54bb879bf0`|[M09-r1.md](../review/M09-r1.md)|[M09 技术文档](M09.md)|[M09 面试资料](M09-interview.md)|
+|M10|`6403356db722f1d2185ec792fa9aff88829aff77`|[M10-r1.md](../review/M10-r1.md)|[M10 技术文档](M10.md)|[M10 面试资料](M10-interview.md)|
 
 以下是全部模块的预习检索入口（除上表外其余模块尚未完成实际复盘）。
 
@@ -27,7 +28,7 @@
 |投递|确认边界、重试、序号与分页|[M05 任务卡](../modules/M05.md)、[M05 技术](M05.md)、[M05 面试](M05-interview.md)、[M06 任务卡](../modules/M06.md)、[M06 技术](M06.md)、[M06 面试](M06-interview.md)、[示范笔记](example.md)|
 |集群|提示丢失、定期补拉与广播成本|[M07 任务卡](../modules/M07.md)、[M07 技术](M07.md)、[M07 面试](M07-interview.md)|
 |关系与扇出|权限、双向关系、锁顺序与群成员快照|[M08 任务卡](../modules/M08.md)、[M08 技术](M08.md)、[M08 面试](M08-interview.md)、[M09 任务卡](../modules/M09.md)、[M09 技术](M09.md)、[M09 面试](M09-interview.md)|
-|工程证据|进程退出、P99、故障边界|[M10](../modules/M10.md)、[M11](../modules/M11.md)|
+|工程证据|进程退出、P99、故障边界|[M10 任务卡](../modules/M10.md)、[M10 技术](M10.md)、[M10 面试](M10-interview.md)、[M11](../modules/M11.md)|
 
 ## 每个模块要会的四件事
 
