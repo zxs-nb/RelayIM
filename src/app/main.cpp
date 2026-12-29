@@ -113,9 +113,10 @@ public:
     int run() {
         signals_.async_wait([this](boost::system::error_code ec, int) {
             if (ec) return;
-            listener_->stop();
-            if (redis_) redis_->stop();
-            if (auth_) auth_->runtime.stop();
+            listener_->stop([this] {
+                if (redis_) redis_->stop();
+                if (auth_) auth_->runtime.stop();
+            });
         });
         if (redis_) redis_->start();
         listener_->start();
@@ -135,6 +136,8 @@ public:
         }
         for (auto& thread : workers) thread.join();
         if (failure_) std::rethrow_exception(failure_);
+        for (const auto& cid : directory_->pending_keys())
+            std::cout << "drain_timeout pending_cid=" << cid << '\n';
         if (redis_) redis_->report(std::cout);
         std::cout << "closed=" << directory_->closed() << " timeouts=" << directory_->timeouts()
                   << " rejected=" << directory_->rejected() << " overloads=" << directory_->overloads()

@@ -64,6 +64,8 @@ private:
     void authenticate(protocol::AuthCommand cmd);
     bool auth_live();
     void auth_result(const std::string& rid, bool create, auth::Status status, std::int64_t uid);
+    void await_result();
+    void complete_reply(Pending frame);
     void reply_body(std::string body, bool terminal = false);
     Pending reserve(std::string bytes);
     void enqueue(Pending frame);
@@ -93,6 +95,8 @@ private:
     // 以下状态只在 strand 上读写。
     std::int64_t uid_ = 0;
     State state_ = State::created;
+    bool waiting_ = false; // 读链因异步业务暂停，排空仍须等待其唯一回复
+    std::string pending_cid_;
     std::uint64_t generation_ = 0;
     protocol::FrameCodec::Header header_{};
     std::string body_;

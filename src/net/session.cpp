@@ -58,6 +58,8 @@ void Session::arm(std::chrono::milliseconds timeout)
     timer_.async_wait([self = shared_from_this(), generation = ++generation_](error_code ec) {
         // cancel 无法撤回已就绪的成功回调。
         if (ec || generation != self->generation_) return;
+        if (self->state_ == State::draining && !self->pending_cid_.empty())
+            self->directory_->record_pending(std::move(self->pending_cid_));
         self->directory_->record_timeout();
         self->close();
     });
@@ -142,20 +144,19 @@ void Session::authenticated_request(Service* service, Command cmd)
             {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid},
             {"code", uid_ ? "TEMPORARY" : "AUTH_REQUIRED"}, {"retryable", uid_ != 0}}));
     }
-    arm(limits_.idle);
+    await_result();
     service->start(uid_, std::move(cmd), [weak = weak_from_this(), uid = uid_](std::string body) {
         auto session = weak.lock();
-        if (!session || session->gate_ != Gate::accepting) return;
+        if (!session || session->gate_ == Gate::stopped) return;
         // 页可能占满一帧。跨线程 post 前先预留，关闭竞争由 Frame 归还预算。
         auto bytes = FrameCodec::encode(body);
         auto frame = bytes ? session->reserve(std::move(*bytes)) : Pending{};
         if (!frame) return session->stop();
         asio::post(session->strand_, [weak, uid, frame = std::move(frame)] {
             auto self = weak.lock();
-            if (!self || self->state_ != State::open || self->gate_ != Gate::accepting || self->uid_ != uid)
+            if (!self || !self->waiting_ || self->gate_ == Gate::stopped || self->uid_ != uid)
                 return;
-            self->enqueue(frame);
-            self->read_first();
+            self->complete_reply(frame);
         });
     });
 }
@@ -167,7 +168,8 @@ void Session::send_message(protocol::SendCommand cmd)
             {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid},
             {"code", uid_ ? "TEMPORARY" : "AUTH_REQUIRED"}, {"retryable", uid_ != 0}}));
     }
-    arm(limits_.idle);
+    await_result();
+    pending_cid_ = cmd.cid;
     message::Intent intent{uid_, cmd.to, cmd.cid, std::move(cmd.text), cmd.group};
     messages_->start(std::move(intent),
         [weak = weak_from_this(), executor = strand_, uid = uid_, rid = std::move(cmd.rid),
@@ -182,7 +184,7 @@ void Session::send_message(protocol::SendCommand cmd)
             }
             asio::post(executor, [weak, uid, rid, cid, result = message::Result{result.status, result.mid}] {
                 auto self = weak.lock();
-                if (self && self->state_ == State::open && self->gate_ == Gate::accepting && self->uid_ == uid)
+                if (self && self->waiting_ && self->gate_ != Gate::stopped && self->uid_ == uid)
                     self->message_result(rid, cid, result);
             });
         });
@@ -221,7 +223,7 @@ void Session::authenticate(protocol::AuthCommand cmd)
             {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid}, {"code", code}, {"retryable", !uid_}}));
     }
     // 暂停读链，timer 保活。等待期间只有本次认证可以完成或关闭会话。
-    arm(limits_.idle);
+    await_result();
     auto weak = weak_from_this();
     auth_->start(cmd.create, std::move(cmd.name), std::move(cmd.password), strand_,
         [weak] {
@@ -235,7 +237,7 @@ void Session::authenticate(protocol::AuthCommand cmd)
 
 bool Session::auth_live()
 {
-    if (state_ != State::open || gate_ != Gate::accepting || uid_) return false;
+    if (!waiting_ || gate_ == Gate::stopped || uid_) return false;
     // Linux 非阻塞检查。即使下一帧已缓存，也能发现对端已发 FIN。
     pollfd fd{socket_.native_handle(), POLLRDHUP, 0};
     if (::poll(&fd, 1, 0) != 0) {
@@ -271,6 +273,21 @@ void Session::auth_result(const std::string& rid, bool create, auth::Status stat
     reply_body(boost::json::serialize(reply));
 }
 
+void Session::await_result()
+{
+    waiting_ = true;
+    arm(limits_.idle);
+}
+
+void Session::complete_reply(Pending frame)
+{
+    waiting_ = false;
+    pending_cid_.clear();
+    enqueue(std::move(frame));
+    // 排空只允许已接收请求的最后一帧，不重启读链，也不延长截止时间。
+    if (state_ == State::open) read_first();
+}
+
 void Session::reply_body(std::string body, bool terminal)
 {
     auto bytes = FrameCodec::encode(body);
@@ -278,9 +295,9 @@ void Session::reply_body(std::string body, bool terminal)
     // 同步命令在本 strand 直接入队，防止下一次 EOF 先于回包入队。
     auto frame = reserve(std::move(*bytes));
     if (!frame) return close();
+    if (!terminal) return complete_reply(std::move(frame));
     enqueue(std::move(frame));
-    if (terminal) begin_drain();
-    else read_first();
+    begin_drain();
 }
 
 Session::Pending Session::reserve(std::string bytes)
@@ -337,7 +354,7 @@ void Session::written(error_code ec)
     if (ec) return close();
     queue_.pop_front();
     if (!queue_.empty()) write_next();
-    else if (state_ == State::draining) close();
+    else if (state_ == State::draining && !waiting_) close();
 }
 
 void Session::stop()
@@ -357,7 +374,7 @@ void Session::begin_drain()
     if (state_ == State::closed || state_ == State::draining) return;
     auto expected = Gate::accepting;
     gate_.compare_exchange_strong(expected, Gate::draining);
-    if (queue_.empty()) return close();
+    if (queue_.empty() && !waiting_) return close();
     state_ = State::draining;
     arm(limits_.drain);
 }

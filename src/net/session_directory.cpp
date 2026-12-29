@@ -37,9 +37,26 @@ bool SessionDirectory::bind_user(std::uint64_t id, std::int64_t uid)
 
 void SessionDirectory::remove(std::uint64_t id)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    sessions_.erase(id);
-    ++closed_;
+    std::function<void()> done;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        sessions_.erase(id);
+        ++closed_;
+        if (sessions_.empty()) done = std::move(drained_);
+    }
+    if (done) done();
+}
+
+void SessionDirectory::when_empty(std::function<void()> done)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!sessions_.empty()) {
+            drained_ = std::move(done);
+            return;
+        }
+    }
+    if (done) done();
 }
 
 std::vector<std::weak_ptr<Session>> SessionDirectory::snapshot(std::int64_t uid)
@@ -55,6 +72,18 @@ std::vector<std::weak_ptr<Session>> SessionDirectory::snapshot(std::int64_t uid)
         }
     }
     return result;
+}
+
+void SessionDirectory::record_pending(std::string cid)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    pending_.push_back(std::move(cid));
+}
+
+std::vector<std::string> SessionDirectory::pending_keys() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return pending_;
 }
 
 std::size_t SessionDirectory::size() const

@@ -14,7 +14,7 @@ public:
              groups::GroupService* groups = nullptr);
     unsigned short port() const { return port_; }
     void start();
-    void stop();
+    void stop(std::function<void()> drained = {});
 
 private:
     void accept_next();

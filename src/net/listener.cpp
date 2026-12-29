@@ -63,9 +63,9 @@ void Listener::admit(tcp::socket socket)
     session->start();
 }
 
-void Listener::stop()
+void Listener::stop(std::function<void()> drained)
 {
-    asio::post(acceptor_.get_executor(), [self = shared_from_this()] {
+    asio::post(acceptor_.get_executor(), [self = shared_from_this(), drained = std::move(drained)]() mutable {
         if (!self->acceptor_.is_open()) return;
         error_code ignored;
         self->acceptor_.close(ignored);
@@ -73,6 +73,7 @@ void Listener::stop()
         for (auto& weak : self->directory_->snapshot()) {
             if (auto session = weak.lock()) session->drain();
         }
+        self->directory_->when_empty(std::move(drained));
     });
 }
 
