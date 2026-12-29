@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import json
 import unittest
@@ -6,6 +7,7 @@ import socket
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(root/"tools"))
+from check_plan import markdown_links
 from delivery_model import Store, Device
 from wire import encode, read_one
 
@@ -102,3 +104,18 @@ class Wire(unittest.TestCase):
                 return part
         reader=Reader()
         self.assertEqual([read_one(reader),read_one(reader)],[obj,obj])
+
+class PlanCheck(unittest.TestCase):
+    def test_ignores_code_spans_and_keeps_real_links(self):
+        sample = (
+            "inline `[self = shared_from_this()](mysql::error_code)`\n"
+            "nested `` `[a](b)` ``\n"
+            "```cpp\nauto fn = [x](int y) { return x + y; };\n```\n"
+            "code label [`src`](missing.md) and [ok](https://example.com) and [sec](#anchor)\n"
+        )
+        self.assertEqual(markdown_links(sample), ["missing.md"])
+
+    def test_repo_check_plan_passes(self):
+        res = subprocess.run([sys.executable, "-B", str(root / "tools/check_plan.py")],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)

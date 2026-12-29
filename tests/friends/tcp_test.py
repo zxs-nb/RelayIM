@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import sys
 from threading import Barrier
+import time
 import uuid
 
 sys.path.insert(0, str(Path("tests/message").resolve()))
@@ -24,7 +25,7 @@ def exchange(sock, kind, expected, **fields):
     sock.sendall(wire.encode(dict(v=1, rid=rid, type=kind, **fields)))
     reply = wire.read_one(sock)
     require(reply == dict(v=1, rid=rid, **expected),
-            f"{kind} expected {expected['type']}, got {reply.get('type')} {reply.get('code', '')}")
+            f"{kind} expected {expected['type']}, got {reply.get('type')} {reply.get('code', '')} rows={len(reply.get('items', []))}")
 
 
 def request(sock, peer, state="pending"):
@@ -46,6 +47,54 @@ def observe(a, b, owner, state):
     result = subprocess.check_output([observer, a, b], timeout=10, text=True)
     lo, hi = sorted((int(a), int(b)))
     require(result == f"{lo} {hi} {owner} {state}\n", "SQL pair count, owner or state")
+
+
+def recovery(port):
+    # 测试节点允许扩池，串行准备并留出 RESET 时间，使六次探测命中同一租约槽。
+    alice = register(port)
+    time.sleep(0.15)
+    bob = register(port)
+    a, b = alice[1], bob[1]
+    with ExitStack() as stack:
+        x = login(stack, port, alice)
+        request(x, b)
+        time.sleep(0.15)
+        body = secrets.token_hex(8)
+        mid = call(x, "SEND_DM", "STORED", to=b, text=body, cid=str(uuid.uuid4()))
+        time.sleep(0.15)
+        y = login(stack, port, bob)
+        x.settimeout(7)
+        with subprocess.Popen([observer, a, b, "--lock"], stdout=subprocess.PIPE, text=True) as lock:
+            require(lock.stdout.readline() == "locked\n", "lock fixture")
+            start = time.monotonic()
+            exchange(x, "FRIEND_REQUEST", dict(type="ERROR", code="TEMPORARY", retryable=True), to=b)
+            elapsed = time.monotonic() - start
+            ids = lock.stdout.read().split()
+            require(lock.wait() == 0 and len(ids) >= 2, "missing blocked or recovered connection")
+        require(3.8 < elapsed < 5.4, "timeout must complete before unlock")
+        observe(a, b, a, "pending")
+        # 汇总六个独立探针，避免第一张空页掩盖同连接上其余命令的错误。
+        failures = []
+        item = {"seq": "1", "mid": str(mid), "from": a, "target": b, "kind": "dm", "text": body}
+        probes = [
+            ("FRIEND_LIST", lambda: page(y, [(a, "in")])),
+            ("FRIEND_ACCEPT", lambda: accept(y, a)),
+            ("FRIEND_REQUEST", lambda: request(x, b, "accepted")),
+            ("SYNC", lambda: exchange(y, "SYNC", dict(type="PAGE", items=[item], next="1", more=False),
+                                      after="0", limit=1)),
+            ("LOGIN", lambda: exchange(stack.enter_context(wire.connect(port)), "LOGIN",
+                                       dict(type="LOGGED_IN", uid=b, node="A"), **bob[0])),
+            ("SEND_DM", lambda: call(x, "SEND_DM", "STORED", to=b, text=body, cid=str(uuid.uuid4()))),
+        ]
+        for name, check in probes:
+            time.sleep(0.1)
+            try:
+                check()
+            except RuntimeError as exc:
+                failures.append(f"{name}: {exc}")
+        print(f"ODKU TEMPORARY={elapsed:.2f}s connection={ids[0]} remaining={ids[1:]}")
+        require(not failures and ids[0] not in ids[1:], f"desync or stale connection: {failures}")
+        observe(a, b, a, "accepted")
 
 
 def permissions(port):
@@ -156,6 +205,75 @@ def race(port):
             page(sock, [], after, size)
         print(f"C rounds=20 pairs=20 first={users[0][1]} last={users[-1][1]} "
               f"center={center[1]} peers=39 limits=1,7,13,50")
+    # 补充 FRIEND_REQUEST vs FRIEND_ACCEPT 以及 4 路 pending 并发交错回归（O2）。
+    def raw_call(sock, kind, **fields):
+        rid = secrets.token_hex(16)
+        sock.sendall(wire.encode(dict(v=1, rid=rid, type=kind, **fields)))
+        reply = wire.read_one(sock)
+        require(reply.get("v") == 1 and reply.get("rid") == rid, "envelope mismatch")
+        return reply
+
+    not_found_count = 0
+    accepted_first_count = 0
+    with ThreadPoolExecutor(4) as pool:
+        for _ in range(10):
+            left, right = register(port), register(port)
+            a, b = left[1], right[1]
+            with ExitStack() as stack:
+                x1 = login(stack, port, left)
+                y1 = login(stack, port, right)
+                gate2 = Barrier(2, timeout=5)
+
+                def run_req(sock, peer):
+                    gate2.wait()
+                    return raw_call(sock, "FRIEND_REQUEST", to=peer)
+
+                def run_acc(sock, peer):
+                    gate2.wait()
+                    return raw_call(sock, "FRIEND_ACCEPT", peer=peer)
+
+                f_req = pool.submit(run_req, x1, b)
+                f_acc = pool.submit(run_acc, y1, a)
+                r_req, r_acc = f_req.result(), f_acc.result()
+                require(r_req.get("type") == "FRIEND_STATE" and r_req.get("peer") == b
+                        and r_req.get("state") in ("pending", "accepted"), "concurrent req")
+                if r_acc.get("type") == "ERROR":
+                    require(r_acc.get("code") == "NOT_FOUND" and r_acc.get("retryable") is False,
+                            "expected NOT_FOUND before insert")
+                    not_found_count += 1
+                    observe(a, b, a, "pending")
+                else:
+                    require(r_acc.get("type") == "FRIEND_STATE" and r_acc.get("peer") == a
+                            and r_acc.get("state") == "accepted", "expected accepted after insert")
+                    accepted_first_count += 1
+                    observe(a, b, a, "accepted")
+
+                x2 = login(stack, port, left)
+                y2 = login(stack, port, right)
+                gate4 = Barrier(4, timeout=5)
+
+                def go(sock, kind, **fields):
+                    gate4.wait()
+                    return raw_call(sock, kind, **fields)
+
+                jobs = [
+                    pool.submit(go, y1, "FRIEND_ACCEPT", peer=a),
+                    pool.submit(go, y2, "FRIEND_ACCEPT", peer=a),
+                    pool.submit(go, x1, "FRIEND_ACCEPT", peer=b),
+                    pool.submit(go, x2, "FRIEND_REQUEST", to=b),
+                ]
+                ry1, ry2, rx1, rx2 = [job.result() for job in jobs]
+                require(ry1.get("type") == "FRIEND_STATE" and ry1.get("peer") == a
+                        and ry1.get("state") == "accepted", "y1 accept")
+                require(ry2.get("type") == "FRIEND_STATE" and ry2.get("peer") == a
+                        and ry2.get("state") == "accepted", "y2 accept")
+                require(rx1.get("type") == "ERROR" and rx1.get("code") == "FORBIDDEN"
+                        and rx1.get("retryable") is False, "requester accept must be FORBIDDEN")
+                require(rx2.get("type") == "FRIEND_STATE" and rx2.get("peer") == b
+                        and rx2.get("state") in ("pending", "accepted"), "x2 request")
+                observe(a, b, a, "accepted")
+    print(f"C interleave_rounds=10 not_found={not_found_count} accepted={accepted_first_count} "
+          f"requester_forbidden=10/10")
 
 
 def terminals(port):
@@ -197,4 +315,4 @@ if __name__ == "__main__":
     case, server, migrate, observer = sys.argv[1:]
     subprocess.run([migrate, "db/migrations"], check=True, timeout=20)
     with node(server) as (_, port):
-        {"A": permissions, "B": terminals, "C": race, "validation": validation}[case](port)
+        {"A": permissions, "B": terminals, "C": race, "validation": validation, "recovery": recovery}[case](port)

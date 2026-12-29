@@ -5,9 +5,11 @@
 #include "storage/transaction.hpp"
 
 #include <boost/asio/read.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_future.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/mysql/common_server_errc.hpp>
+#include <array>
 #include <filesystem>
 #include <future>
 #include <iostream>
@@ -141,8 +143,221 @@ void transaction_case()
             recovered.results.at(0).rows().at(0).at(0) == mysql::field_view(0),
             "cancelled SQL left a transaction or broke future leases");
     std::cout << "locked_query=cancelled cancelled_write_rows=0 recovery=OK\n";
+    // 与 SELECT 的结果集不同，被取消的 DML 会迟到一个可被 RESET 误认的 OK 包。
+    auto probe = Statement::bind("SELECT CONNECTION_ID(), COUNT(*) FROM m03_tx_probe WHERE id=2");
+    auto before = loop.transaction(runtime, {probe});
+    auto old_id = before.results.at(0).rows().at(0).at(0).as_uint64();
+    query(observer, "START TRANSACTION");
+    query(observer, "SELECT id FROM m03_tx_probe WHERE id=0 FOR UPDATE");
+    auto start = Clock::now();
+    auto dml = loop.transaction(runtime, {make_insert(2), Statement::bind(
+        "UPDATE m03_tx_probe SET id=id WHERE id=0")}, 500ms);
+    require(dml.error.status == DbStatus::failed && dml.phase == TxPhase::statement &&
+            dml.statement_index == 1 && dml.error.cause == asio::error::operation_aborted &&
+            !dml.rollback_confirmed && dml.results.empty() && Clock::now() - start < 3s,
+            "DML timeout or bounded close failed");
+    query(observer, "ROLLBACK");
+    auto after = loop.transaction(runtime, {probe});
+    require(after.error.status == DbStatus::ok && after.results.at(0).rows().size() == 1,
+            "late DML OK displaced SELECT result");
+    auto fresh = after.results.at(0).rows().at(0);
+    require(fresh.at(0).as_uint64() != old_id && fresh.at(1) == mysql::field_view(0),
+            "cancelled DML connection reused or write visible");
+    std::cout << "locked_dml=cancelled connection=" << old_id << "->" << fresh.at(0) << '\n';
     runtime.stop();
     loop.io.run();
+
+    // 使用单线程回环代理延迟指定半双工回合的响应（含 TLS 记录），验证 isolation/COMMIT/ROLLBACK 超时后断连重连。
+    class DelayProxy {
+    public:
+        DelayProxy(asio::io_context& io, unsigned short target_port)
+            : io_(io), acceptor_(io, tcp::endpoint(asio::ip::address_v4::loopback(), 0)),
+              target_(asio::ip::address_v4::loopback(), target_port)
+        {
+            accept();
+        }
+
+        unsigned short port() const { return acceptor_.local_endpoint().port(); }
+
+        void arm(unsigned target_turn, Clock::duration delay)
+        {
+            turn_ = 0;
+            client_turn_open_ = true;
+            target_turn_ = target_turn;
+            delay_ = delay;
+        }
+
+        void stop()
+        {
+            boost::system::error_code ec;
+            acceptor_.close(ec);
+            if (active_) active_->close();
+            active_.reset();
+        }
+
+    private:
+        struct Relay : std::enable_shared_from_this<Relay> {
+            Relay(DelayProxy* proxy, tcp::socket client)
+                : proxy_(proxy), client_(std::move(client)), server_(proxy->io_), timer_(proxy->io_)
+            {
+            }
+
+            void start()
+            {
+                auto self = shared_from_this();
+                server_.async_connect(proxy_->target_, [self](boost::system::error_code ec) {
+                    if (ec) return self->close();
+                    self->read_client();
+                    self->read_server();
+                });
+            }
+
+            void close()
+            {
+                if (closed_) return;
+                closed_ = true;
+                boost::system::error_code ec;
+                timer_.cancel();
+                client_.shutdown(tcp::socket::shutdown_both, ec);
+                client_.close(ec);
+                server_.shutdown(tcp::socket::shutdown_both, ec);
+                server_.close(ec);
+            }
+
+            void read_client()
+            {
+                auto self = shared_from_this();
+                client_.async_read_some(asio::buffer(c2s_), [self](boost::system::error_code ec, std::size_t n) {
+                    if (ec) return self->close();
+                    if (self->proxy_->target_turn_ > 0 && self->proxy_->client_turn_open_) {
+                        ++self->proxy_->turn_;
+                        self->proxy_->client_turn_open_ = false;
+                    }
+                    asio::async_write(self->server_, asio::buffer(self->c2s_.data(), n),
+                        [self](boost::system::error_code write_ec, std::size_t) {
+                            if (write_ec) return self->close();
+                            self->read_client();
+                        });
+                });
+            }
+
+            void read_server()
+            {
+                auto self = shared_from_this();
+                server_.async_read_some(asio::buffer(s2c_), [self](boost::system::error_code ec, std::size_t n) {
+                    if (ec) return self->close();
+                    self->proxy_->client_turn_open_ = true;
+                    if (self->proxy_->target_turn_ > 0 && self->proxy_->turn_ == self->proxy_->target_turn_) {
+                        auto delay = self->proxy_->delay_;
+                        self->proxy_->target_turn_ = 0;
+                        self->timer_.expires_after(delay);
+                        self->timer_.async_wait([self, n](boost::system::error_code wait_ec) {
+                            if (wait_ec || self->closed_) return;
+                            self->write_client(n);
+                        });
+                        return;
+                    }
+                    self->write_client(n);
+                });
+            }
+
+            void write_client(std::size_t n)
+            {
+                auto self = shared_from_this();
+                asio::async_write(client_, asio::buffer(s2c_.data(), n),
+                    [self](boost::system::error_code write_ec, std::size_t) {
+                        if (write_ec) return self->close();
+                        self->read_server();
+                    });
+            }
+
+            DelayProxy* proxy_;
+            tcp::socket client_;
+            tcp::socket server_;
+            asio::steady_timer timer_;
+            std::array<char, 8192> c2s_{};
+            std::array<char, 8192> s2c_{};
+            bool closed_ = false;
+        };
+
+        void accept()
+        {
+            acceptor_.async_accept([this](boost::system::error_code ec, tcp::socket socket) {
+                if (ec) return;
+                auto relay = std::make_shared<Relay>(this, std::move(socket));
+                active_ = relay;
+                relay->start();
+                accept();
+            });
+        }
+
+        asio::io_context& io_;
+        tcp::acceptor acceptor_;
+        tcp::endpoint target_;
+        std::shared_ptr<Relay> active_;
+        unsigned turn_ = 0;
+        bool client_turn_open_ = true;
+        unsigned target_turn_ = 0;
+        Clock::duration delay_{};
+    };
+
+    if (loop.io.stopped()) loop.io.restart();
+    auto base_params = relayim::db_test::pool_params();
+    DelayProxy proxy(loop.io, base_params.server_address.port());
+    base_params.server_address.emplace_host_and_port("127.0.0.1", proxy.port());
+    MySqlRuntime proxy_runtime(loop.io.get_executor(), std::move(base_params), 2);
+
+    auto drain_idle = [&]() {
+        auto idle = loop.acquire(proxy_runtime);
+        idle.return_without_reset();
+        loop.io.poll();
+    };
+    auto verify_recovered = [&](std::uint64_t previous_id, const char* label) {
+        auto check = loop.transaction(proxy_runtime, {probe});
+        require(check.error.status == DbStatus::ok && check.results.at(0).rows().size() == 1, label);
+        auto check_row = check.results.at(0).rows().at(0);
+        auto new_id = check_row.at(0).as_uint64();
+        require(new_id != previous_id && check_row.at(1) == mysql::field_view(0), label);
+        drain_idle();
+        return new_id;
+    };
+
+    auto init = loop.transaction(proxy_runtime, {probe});
+    require(init.error.status == DbStatus::ok && init.results.at(0).rows().size() == 1,
+            "proxy init failed");
+    auto id0 = init.results.at(0).rows().at(0).at(0).as_uint64();
+    drain_idle();
+
+    // 1) isolation 阶段超时（!active_ && !can_rollback）。
+    proxy.arm(1, 450ms);
+    auto iso = loop.transaction(proxy_runtime, {make_insert(2)}, 150ms);
+    require(iso.error.status == DbStatus::failed && iso.phase == TxPhase::isolation &&
+            iso.error.cause == asio::error::operation_aborted && !iso.rollback_confirmed &&
+            iso.results.empty(), "isolation timeout mismatch");
+    auto id1 = verify_recovered(id0, "isolation delayed OK polluted pool");
+
+    // 2) COMMIT 阶段超时（DbStatus::unknown && !can_rollback）。
+    proxy.arm(4, 450ms);
+    auto unk = loop.transaction(proxy_runtime, {Statement::bind("SELECT 1")}, 150ms);
+    require(unk.error.status == DbStatus::unknown && unk.phase == TxPhase::commit &&
+            unk.error.cause == asio::error::operation_aborted && !unk.rollback_confirmed &&
+            unk.results.empty(), "commit timeout mismatch");
+    auto id2 = verify_recovered(id1, "commit delayed OK polluted pool");
+
+    // 3) ROLLBACK 自身 2s 超时（mysql::is_fatal_error(rollback_ec)）。
+    proxy.arm(4, 2350ms);
+    auto rb = loop.transaction(proxy_runtime, {make_insert(2).require([](const auto&) { return false; })}, 4s);
+    require(rb.error.status == DbStatus::failed && rb.phase == TxPhase::statement &&
+            rb.check_failed && !rb.rollback_confirmed &&
+            rb.rollback_error == asio::error::operation_aborted && rb.results.empty(),
+            "rollback timeout mismatch");
+    auto id3 = verify_recovered(id2, "rollback delayed OK polluted pool");
+    (void)id3;
+
+    proxy_runtime.stop();
+    proxy.stop();
+    loop.io.run();
+    std::cout << "delayed_ok_recovery=isolation,commit,rollback\n";
 }
 
 void busy_case()

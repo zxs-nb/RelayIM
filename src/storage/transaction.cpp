@@ -1,5 +1,6 @@
 #include "storage/transaction.hpp"
 
+#include <boost/asio/cancel_after.hpp>
 #include <boost/mysql/is_fatal_error.hpp>
 #include <stdexcept>
 
@@ -94,8 +95,12 @@ private:
         if (result_.error.status != DbStatus::unknown) result_.error.status = DbStatus::failed;
         result_.error.cause = ec;
 
-        // 传输或协议失败后的连接不能再送 SQL。归还时由池重置或重连。
-        if (!active_ || !can_rollback) {
+        // 超时取消或传输/协议错误后连接可能残留迟到包，先显式断连再归还触发池重连。
+        if (!can_rollback) {
+            close_and_finish();
+            return;
+        }
+        if (!active_) {
             finish();
             return;
         }
@@ -104,8 +109,23 @@ private:
             asio::cancel_at(cleanup_deadline, [self = shared_from_this()](mysql::error_code rollback_ec) {
                 self->result_.rollback_confirmed = !rollback_ec;
                 self->result_.rollback_error = rollback_ec;
+                if (mysql::is_fatal_error(rollback_ec)) {
+                    self->close_and_finish();
+                    return;
+                }
                 self->finish();
             }));
+    }
+
+    void close_and_finish()
+    {
+        if (!lease_.valid()) {
+            finish();
+            return;
+        }
+        // TLS 下服务端若仍阻塞于行锁不会发 close_notify，限时取消后底层仍同步关闭 TCP 套接字。
+        lease_->async_close(asio::cancel_after(std::chrono::milliseconds(200),
+            [self = shared_from_this()](mysql::error_code) { self->finish(); }));
     }
 
     void finish()

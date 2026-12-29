@@ -53,16 +53,25 @@ std::vector<Statement> plan(std::int64_t uid, const FriendCommand& cmd)
     };
 }
 
+bool valid_state(std::string_view state)
+{
+    return state == "pending" || state == "accepted";
+}
+
 std::string page(std::int64_t uid, const FriendCommand& cmd, boost::mysql::rows_view rows)
 {
     json::array items;
     auto next = cmd.after;
     for (auto row : rows) {
         if (items.size() == static_cast<std::size_t>(cmd.limit)) break;
+        if (row.size() != 3 || !row[0].is_int64() || !row[1].is_int64() || !row[2].is_string())
+            return error(cmd);
         const auto peer = row[0].as_int64();
-        if (peer <= next || peer == uid) return error(cmd);
+        const auto owner = row[1].as_int64();
         const auto state = row[2].as_string();
-        const char* direction = state == "accepted" ? "both" : (row[1].as_int64() == uid ? "out" : "in");
+        if (peer <= next || peer == uid || (owner != uid && owner != peer) || !valid_state(state))
+            return error(cmd);
+        const char* direction = state == "accepted" ? "both" : (owner == uid ? "out" : "in");
         items.emplace_back(json::object{{"peer", std::to_string(peer)}, {"state", state},
                                         {"direction", direction}});
         next = peer;
@@ -83,19 +92,32 @@ std::string response(std::int64_t uid, const FriendCommand& cmd, const Transacti
             return error(cmd, "UNKNOWN");
         return error(cmd);
     }
-    if (cmd.action == Action::list) return page(uid, cmd, tx.results.front().rows());
+    if (cmd.action == Action::list) {
+        if (tx.results.empty()) return error(cmd);
+        return page(uid, cmd, tx.results.front().rows());
+    }
 
     json::object reply{{"v", 1}, {"type", "FRIEND_STATE"}, {"rid", cmd.rid},
                        {"peer", std::to_string(cmd.peer)}};
     if (cmd.action == Action::request) {
+        if (tx.results.empty()) return error(cmd);
         auto rows = tx.results.back().rows();
-        if (rows.size() != 1) return error(cmd);
-        reply["state"] = rows[0][0].as_string();
+        if (rows.size() != 1 || rows[0].size() != 1 || !rows[0][0].is_string()) return error(cmd);
+        const auto state = rows[0][0].as_string();
+        if (!valid_state(state)) return error(cmd);
+        reply["state"] = state;
     } else {
-        auto previous = tx.results.front().rows()[0];
-        if (previous[0].as_int64() != cmd.peer) return error(cmd, "FORBIDDEN", false);
-        if (previous[1].as_string() == "pending" && tx.results.back().affected_rows() != 1)
+        if (tx.results.size() != 2) return error(cmd);
+        auto front_rows = tx.results.front().rows();
+        if (front_rows.size() != 1 || front_rows[0].size() != 2 ||
+            !front_rows[0][0].is_int64() || !front_rows[0][1].is_string())
             return error(cmd);
+        const auto owner = front_rows[0][0].as_int64();
+        const auto prev_state = front_rows[0][1].as_string();
+        if ((owner != uid && owner != cmd.peer) || !valid_state(prev_state)) return error(cmd);
+        if (owner != cmd.peer) return error(cmd, "FORBIDDEN", false);
+        const auto expected_affected = prev_state == "pending" ? 1u : 0u;
+        if (tx.results.back().affected_rows() != expected_affected) return error(cmd);
         reply["state"] = "accepted";
     }
     return json::serialize(reply);

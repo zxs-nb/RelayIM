@@ -321,7 +321,7 @@ target_link_libraries(relayim_net PRIVATE relayim_friends)
 add_executable(friend_observe tests/friends/observe.cpp)
 target_link_libraries(friend_observe PRIVATE relayim_storage)
 add_executable(friend_schema tests/friends/schema.cpp)
-target_link_libraries(friend_schema PRIVATE relayim_storage)
+target_link_libraries(friend_schema PRIVATE relayim_friends relayim_storage Boost::json)
 foreach(target IN ITEMS relayim_friends friend_observe friend_schema)
     set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
     target_compile_options(${target} PRIVATE "$<$<CONFIG:Debug>:-g1>")
@@ -335,7 +335,7 @@ if(RELAYIM_TEST_MYSQL)
     add_test(NAME friend_schema COMMAND friend_schema)
     set_tests_properties(friend_schema PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         LABELS M08 RESOURCE_LOCK relayim_m03_mysql TIMEOUT 30)
-    foreach(case IN ITEMS validation A B C)
+    foreach(case IN ITEMS validation A B C recovery)
         add_test(NAME friend_${case} COMMAND Python3::Interpreter -B tests/friends/tcp_test.py
             ${case} $<TARGET_FILE:relay-server> $<TARGET_FILE:db_migrate> $<TARGET_FILE:friend_observe>)
         set_tests_properties(friend_${case} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
