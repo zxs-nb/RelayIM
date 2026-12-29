@@ -14,7 +14,8 @@ namespace relayim::auth {
 class AuthService;
 enum class Status;
 }
-namespace relayim::protocol { struct AuthCommand; struct DirectMessage; struct Sync; }
+namespace relayim::protocol { struct AuthCommand; struct SendCommand; struct Sync; }
+namespace relayim::groups { class GroupService; }
 namespace relayim::friends { class FriendService; }
 namespace relayim::message { class SendMessage; class SyncInbox; struct Result; }
 
@@ -37,7 +38,8 @@ public:
     Session(boost::asio::ip::tcp::socket socket, std::uint64_t id,
             std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer = {},
             auth::AuthService* auth = nullptr, message::SendMessage* messages = nullptr,
-            message::SyncInbox* inbox = nullptr, friends::FriendService* friends = nullptr);
+            message::SyncInbox* inbox = nullptr, friends::FriendService* friends = nullptr,
+            groups::GroupService* groups = nullptr);
     void start();
     // 仅表示已预留并投递，关闭竞争可能丢弃尚未入队的帧。
     bool send(std::string encoded);
@@ -57,7 +59,7 @@ private:
     void respond();
     template<class Service, class Command>
     void authenticated_request(Service* service, Command cmd);
-    void direct_message(protocol::DirectMessage cmd);
+    void send_message(protocol::SendCommand cmd);
     void message_result(const std::string& rid, const std::string& cid, message::Result result);
     void authenticate(protocol::AuthCommand cmd);
     bool auth_live();
@@ -83,6 +85,7 @@ private:
     message::SendMessage* const messages_;
     message::SyncInbox* const inbox_;
     friends::FriendService* const friends_;
+    groups::GroupService* const groups_;
 
     // 跨线程合并关闭请求。排空期间仍允许升级成立即关闭。
     enum class Gate { accepting, draining, stopped };

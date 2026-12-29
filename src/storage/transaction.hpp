@@ -38,7 +38,18 @@ public:
         return std::move(*this);
     }
 
-    bool accepts(const boost::mysql::results& result) const { return !check_ || check_(result); }
+    // 最后一步可根据锁定读结果生成后续 DML。只允许扩展一次，沿用租约和绝对期限。
+    using Expand = std::function<bool(const boost::mysql::results&, std::vector<Statement>&)>;
+    Statement then(Expand expand) &&
+    {
+        expand_ = std::move(expand);
+        return std::move(*this);
+    }
+
+    bool accepts(const boost::mysql::results& result, std::vector<Statement>* tail) const
+    {
+        return (!check_ || check_(result)) && (!expand_ || (tail && expand_(result, *tail)));
+    }
 
     void execute(boost::mysql::any_connection& connection, boost::mysql::results& result,
                  Clock::time_point deadline, Handler done) const
@@ -51,6 +62,7 @@ private:
                                       Clock::time_point, Handler)>;
     explicit Statement(Execute execute) : execute_(std::move(execute)) {}
     Execute execute_;
+    Expand expand_;
     std::function<bool(const boost::mysql::results&)> check_;
 };
 

@@ -149,12 +149,22 @@ CommandResult parse_envelope(const json::object& object)
             return Sync{std::move(request_id), *after, limit->as_int64()};
         }
     }
-    if (type && *type == "SEND_DM" && object.size() == 6) {
+    if (type && *type == "CREATE_GROUP" && object.size() == 5) {
+        auto cid = string_field("cid"), name = string_field("name");
+        if (cid && valid_cid(*cid) && name && !name->empty() && name->size() <= 64)
+            return GroupCommand{std::move(request_id), {cid->data(), cid->size()}, {name->data(), name->size()}};
+    }
+    if (type && *type == "JOIN_GROUP" && object.size() == 4) {
+        if (auto gid = decimal(string_field("gid"), false))
+            return GroupCommand{std::move(request_id), {}, {}, *gid};
+    }
+    if (type && (*type == "SEND_DM" || *type == "SEND_GROUP") && object.size() == 6) {
+        const bool group = *type == "SEND_GROUP";
         auto cid = string_field("cid"), text = string_field("text");
-        auto to = decimal(string_field("to"), false);
+        auto to = decimal(string_field(group ? "gid" : "to"), false);
         if (cid && valid_cid(*cid) && text && !text->empty() && text->size() <= 4096 && to)
-            return DirectMessage{std::move(request_id), {cid->data(), cid->size()},
-                                 {text->data(), text->size()}, *to};
+            return SendCommand{std::move(request_id), {cid->data(), cid->size()},
+                                 {text->data(), text->size()}, *to, group};
     }
     if (type && (*type == "REGISTER" || *type == "LOGIN") && object.size() == 5) {
         const auto* n = object.if_contains("name");

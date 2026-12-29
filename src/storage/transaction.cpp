@@ -57,15 +57,25 @@ private:
             active_ = true;
             next_statement();
             break;
-        case TxPhase::statement:
-            if (!statements_[result_.statement_index].accepts(result_.results[result_.statement_index])) {
+        case TxPhase::statement: {
+            const auto i = result_.statement_index;
+            std::vector<Statement> tail;
+            auto output = !expanded_ && i + 1 == statements_.size() ? &tail : nullptr;
+            if (!statements_[i].accepts(result_.results[i], output)) {
                 result_.check_failed = true;
                 fail(asio::error::invalid_argument, true);
                 return;
             }
+            // 当前 SQL 回调及校验均已完成，扩容不会使在途操作的引用失效。
+            if (!tail.empty()) {
+                expanded_ = true;
+                for (auto& step : tail) statements_.push_back(std::move(step));
+                result_.results.resize(statements_.size());
+            }
             ++result_.statement_index;
             next_statement();
             break;
+        }
         case TxPhase::commit:
             finish();
             break;
@@ -136,7 +146,8 @@ private:
     }
 
     const Clock::duration timeout_;
-    const std::vector<Statement> statements_;
+    std::vector<Statement> statements_;
+    bool expanded_ = false;
     TransactionHandler handler_;
     mysql::pooled_connection lease_;
     mysql::results control_result_;

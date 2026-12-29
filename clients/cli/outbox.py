@@ -9,7 +9,7 @@ import uuid
 import wire
 
 TRANSIENT = {"BUSY", "TEMPORARY", "UNKNOWN"}
-REJECTED = {"BAD_REQUEST", "AUTH_REQUIRED", "FORBIDDEN", "NOT_FOUND", "IDEMPOTENCY_CONFLICT"}
+REJECTED = {"BAD_REQUEST", "AUTH_REQUIRED", "FORBIDDEN", "EMPTY_GROUP", "NOT_FOUND", "IDEMPOTENCY_CONFLICT"}
 
 
 def valid_id(value):
@@ -27,11 +27,13 @@ def open_db(path):
     return db
 
 
-def enqueue(db, account, target, body):
+def enqueue(db, account, target, body, kind="dm"):
+    if kind not in ("dm", "group"):
+        raise ValueError
     cid = str(uuid.uuid4())
     with db:
-        db.execute("INSERT INTO pending VALUES(?,?,'dm',?,?,'pending',NULL)",
-                   (account, cid, target, body))
+        db.execute("INSERT INTO pending VALUES(?,?,?,?,?,'pending',NULL)",
+                   (account, cid, kind, target, body))
     return cid
 
 
@@ -41,16 +43,21 @@ def pending(db, account):
 
 
 def send(sock, db, account, cid, receiver=None):
-    row = db.execute("SELECT target,body FROM pending WHERE account=? AND cid=? AND kind='dm'",
+    row = db.execute("SELECT kind,target,body FROM pending WHERE account=? AND cid=?",
                      (account, cid)).fetchone()
     if not row:
         print("当前账号无此待发或已发送记录")
         return
-    print(f"cid={cid} to={row[0]}", flush=True)
+    kind, target, body = row
+    if kind not in ("dm", "group") or not valid_id(target):
+        raise ValueError
+    field = "gid" if kind == "group" else "to"
+    command = "SEND_GROUP" if kind == "group" else "SEND_DM"
+    print(f"cid={cid} {field}={target}", flush=True)
     deadline = time.monotonic() + 15
     for attempt in range(7):
         rid = secrets.token_hex(8)
-        sock.sendall(wire.encode(dict(v=1, type="SEND_DM", rid=rid, cid=cid, to=row[0], text=row[1])))
+        sock.sendall(wire.encode(dict(v=1, type=command, rid=rid, cid=cid, text=body, **{field: target})))
         reply = receiver.read_reply(sock, rid) if receiver else wire.read_one(sock)
         if (not isinstance(reply, dict) or reply.get("rid") != rid or
                 type(reply.get("v")) is not int or reply["v"] != 1):

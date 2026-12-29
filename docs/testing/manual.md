@@ -17,7 +17,7 @@ python3 -m unittest discover -s tests/plan -v
 
 CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版本。表中 cmake/ctest 命令均在临时 PATH 子 Shell 中执行，或使用绝对路径。
 
-**M00 至 M08 已提供实际手册。** 后续入口随对应模块交付启用。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
+**M00 至 M09 已提供实际手册。** 后续入口随对应模块交付启用。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
 
 |引入|应提供的入口|应观察的结果|
 |---|---|---|
@@ -30,6 +30,7 @@ CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版
 |[M06](M06.md)|按手册运行 M06 CTest，乙重登执行 history、sync 20、status|离线补齐，重登不重复。周期补拉和本机提示均可触发同步|
 |[M07](M07.md)|按手册运行 bash deploy/m07.sh 的 mysql、redis、A、B、status 子命令，CLI 用 --node A 或 --node B|节点回环 9101、9102，专用 MySQL healthy，私有 Redis 返回 PONG、订阅数 2。断服 30 秒检查 source=timer，恢复后检查 source=hint|
 |[M08](M08.md)|在独立 M08 实验库运行 friend-request UID、friend-accept UID、friends 0 1 和 friend_observe|双方从 pending 的 out、in 变为 accepted 的 both，重复接受仍只一行|
+|[M09](M09.md)|在独立 M09 实验库运行 group-create、group-join、group-send、retry 和 group_observe|发送者无副本，在线、离线各一份，加入后重试老键不补发|
 |M10|同一 Compose 额外提供代理 9100；python3 tests/fault/run.py --case committed-before-reply|联合故障可重复，重连成功，核对一份消息和对应收件箱行|
 |M11|python3 bench/run.py --scenario uniform --clients 20 --seconds 60|先跑低负载冒烟，保存配置、错误数、吞吐和分位数，禁止拿冒烟数字当容量|
 

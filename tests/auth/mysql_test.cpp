@@ -43,6 +43,9 @@ void exercise()
     observer.connect(params);
     mysql::results result;
     auto reset = [&] {
+        observer.execute("DROP TABLE IF EXISTS group_fanout", result);
+        observer.execute("DROP TABLE IF EXISTS group_members", result);
+        observer.execute("DROP TABLE IF EXISTS chat_groups", result);
         observer.execute("DROP TABLE IF EXISTS friendships", result);
         observer.execute("DROP TABLE IF EXISTS inbox", result);
         observer.execute("DROP TABLE IF EXISTS messages", result);
@@ -55,8 +58,8 @@ void exercise()
         require(report.applied == applied && report.already_applied == previous, "migration count");
     };
     reset();
-    install(source, 5, 0);
-    install(source, 0, 5);
+    install(source, 8, 0);
+    install(source, 0, 8);
     reset();
     TempDir fixture;
     auto include = [&](const char* name) { fs::copy_file(source / name, fs::path(fixture.path) / name); };
@@ -97,8 +100,10 @@ void exercise()
     include("003_messages.sql");
     include("004_inbox.sql");
     install(fixture.path, 2, 2);
-    install(source, 1, 4);
-    install(source, 0, 5);
+    include("005_friendships.sql");
+    install(fixture.path, 1, 4);
+    install(source, 3, 5);
+    install(source, 0, 8);
     observer.execute(mysql::with_params(
         "SELECT u.uid,h.last_seq,LEFT(u.pass_hash,10)=BINARY '$argon2id$',"
         "(SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM inbox_head) "

@@ -40,7 +40,9 @@ def apply(db, account, after, limit, page):
         for seq, item in enumerate(items, after + 1):
             if (not isinstance(item, dict) or item.get("seq") != str(seq) or seq >= 2**63
                     or not all(outbox.valid_id(item.get(k)) for k in ("mid", "from", "target"))
-                    or item.get("kind") != "dm" or item["target"] != account.split(":")[1]
+                    or item.get("kind") not in ("dm", "group")
+                    or (item["kind"] == "dm" and item["target"] != account.split(":")[1])
+                    or (item["kind"] == "group" and item["from"] == account.split(":")[1])
                     or not isinstance(item.get("text"), str)
                     or not 1 <= len(item["text"].encode()) <= 4096):
                 raise InvalidPage
@@ -126,7 +128,7 @@ class Inbox:
         return f"received={count} after={cursor(self.db, self.account)}"
 
     def history(self):
-        for seq, mid, sender in self.db.execute(
-                "SELECT seq,mid,sender FROM received WHERE account=? ORDER BY seq", (self.account,)):
-            print(f"seq={seq} mid={mid} from={sender}")
+        for seq, mid, sender, kind, target in self.db.execute(
+                "SELECT seq,mid,sender,kind,target FROM received WHERE account=? ORDER BY seq", (self.account,)):
+            print(f"seq={seq} mid={mid} from={sender}" + (f" gid={target}" if kind == "group" else ""))
         print(self.summary())

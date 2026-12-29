@@ -100,3 +100,13 @@ v1 请求、响应及 CHANGED 的字段均不变。LOGGED_IN 的 node 由接入�
 {"v":1,"rid":"b2","type":"FRIEND_ACCEPT","peer":"7"}
 {"v":1,"rid":"b2","type":"FRIEND_STATE","peer":"7","state":"accepted"}
 ```
+
+## M09 小群
+
+继续使用 v1 和会话登录身份。先迁移到 008，升级所有需要接收群消息的 CLI，再开放新节点群命令。旧节点会拒绝新命令，旧 CLI 遇到含 group 的 PAGE 会保留原进度，后续私聊也会被这一页挡住。升级 CLI 后用同一 profile 重登补拉。
+
+- 除 v、type、rid 外，CREATE_GROUP 只收 cid、name，JOIN_GROUP 只收 gid，SEND_GROUP 只收 cid、gid、text。沿用 UUID v4、规范正十进制字符串和 UTF-8 字节限制。非法字段返回 BAD_REQUEST，合法匿名请求返回 AUTH_REQUIRED。实验群开放加入，不要求好友关系。
+- 创建者自动入群，返回 GROUP(gid)。同一创建者、同一建群键、同样的群名字节返回原 gid，改名返回 IDEMPOTENCY_CONFLICT。加入成功也返回 GROUP(gid)。上限含创建者共 32 人，满群时已有成员重复加入成功，新人返回 GROUP_FULL。
+- 加入或新键发送时群不存在返回 NOT_FOUND。新键群发先检查发送者属于该群，否则 FORBIDDEN。只有自己时返回 EMPTY_GROUP。业务拒绝不分配消息，不能盲重试。临时错误沿用 BUSY、TEMPORARY、UNKNOWN。重连后用相同身份、原业务参数和新 rid 重试。
+- 群发与私聊共用发送键。已提交键按 kind、目标和原文字节核对，相同则返回原 STORED(cid,mid)，不同则 IDEMPOTENCY_CONFLICT。建群键与发送键独立。STORED 的确认边界与 M05 相同。
+- 群发只写发送事务锁定的其他成员。之后加入的成员不会因重试获得旧消息。PAGE 中群消息的 kind 为 group，target 为 gid，from 为发送者 uid，与私聊共用本账号的 seq。仅新群发确认提交后按实际收件人尝试 CHANGED。建群、加入和历史群发命中不触发提示。提示可丢失，仍依靠 SYNC 恢复。

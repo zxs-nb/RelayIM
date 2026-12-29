@@ -15,8 +15,9 @@ import wire
 import outbox
 import inbox
 import friends
+import groups
 
-HELP = "register NAME | login NAME | dm UID [TEXT] | retry CID | pending | sync [LIMIT] | history | friend-request UID | friend-accept UID | friends [AFTER [LIMIT]] | status | ping | help | quit"
+HELP = "register NAME | login NAME | dm UID [TEXT] | retry CID | pending | sync [LIMIT] | history | friend-request UID | friend-accept UID | friends [AFTER [LIMIT]] | group-create NAME | group-create-retry CID | group-join GID | group-send GID [TEXT] | status | ping | help | quit"
 ERRORS = {"BAD_REQUEST", "AUTH_FAILED", "NAME_TAKEN", "ALREADY_LOGGED_IN",
           "BUSY", "TEMPORARY", "UNKNOWN", "UNSUPPORTED_VERSION"}
 
@@ -104,6 +105,11 @@ def command_loop(sock, profile, resources, node, period):
                 db = resources.enter_context(closing(outbox.open_db(path)))
                 receiver = inbox.Inbox(db, account, period)
                 receiver.pull(sock, source="login")
+        elif args and args[0] in ("group-create", "group-create-retry", "group-join"):
+            if receiver:
+                groups.command(sock, receiver, line.lstrip().rstrip("\n"))
+            else:
+                print("请先登录")
         elif args and args[0] in ("friend-request", "friend-accept", "friends"):
             if receiver:
                 friends.command(sock, receiver, args)
@@ -119,7 +125,7 @@ def command_loop(sock, profile, resources, node, period):
                 receiver.pull(sock, int(args[1]) if len(args) == 2 else 20, verbose=True, source="manual")
             else:
                 print(HELP)
-        elif args and args[0] in ("dm", "retry", "pending"):
+        elif args and args[0] in ("dm", "group-send", "retry", "pending"):
             if not receiver:
                 print("请先登录")
                 continue
@@ -130,7 +136,7 @@ def command_loop(sock, profile, resources, node, period):
             elif args[0] == "retry" and len(args) == 2:
                 outbox.send(sock, db, account, args[1], receiver)
             else:
-                match = re.fullmatch(r"dm ([0-9]+)(?: (.*))?", line.rstrip("\n"))
+                match = re.fullmatch(r"(?:dm|group-send) ([0-9]+)(?: (.*))?", line.rstrip("\n"))
                 if not match or not outbox.valid_id(match[1]):
                     print(HELP)
                     continue
@@ -142,7 +148,8 @@ def command_loop(sock, profile, resources, node, period):
                 if not 1 <= len(body.encode()) <= 4096:
                     print("正文需为 1 至 4096 字节")
                     continue
-                cid = outbox.enqueue(db, account, match[1], body)
+                kind = "group" if args[0] == "group-send" else "dm"
+                cid = outbox.enqueue(db, account, match[1], body, kind)
                 outbox.send(sock, db, account, cid, receiver)
         else:
             print(HELP)

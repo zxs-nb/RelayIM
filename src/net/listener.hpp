@@ -10,7 +10,8 @@ public:
     Listener(boost::asio::io_context& io, unsigned short port,
              std::shared_ptr<SessionDirectory> directory, Limits limits,
              auth::AuthService* auth = nullptr, message::SendMessage* messages = nullptr,
-             message::SyncInbox* inbox = nullptr, friends::FriendService* friends = nullptr);
+             message::SyncInbox* inbox = nullptr, friends::FriendService* friends = nullptr,
+             groups::GroupService* groups = nullptr);
     unsigned short port() const { return port_; }
     void start();
     void stop();
@@ -29,6 +30,7 @@ private:
     message::SendMessage* const messages_;
     message::SyncInbox* const inbox_;
     friends::FriendService* const friends_;
+    groups::GroupService* const groups_;
     std::deque<std::chrono::steady_clock::time_point> admissions_;
     std::uint64_t next_id_ = 0;
     bool started_ = false;

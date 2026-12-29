@@ -13,9 +13,9 @@ public:
     void lookup(Status if_absent = Status::absent)
     {
         store_.lookup(intent_, [self = shared_from_this(), if_absent](Result result) {
-            if (result.status != Status::absent) return self->done_(result);
+            if (result.status != Status::absent) return self->done_(std::move(result));
             if (if_absent != Status::absent) return self->done_({if_absent});
-            if (self->intent_.sender == self->intent_.to) return self->done_({Status::forbidden});
+            if (!self->intent_.group && self->intent_.sender == self->intent_.to) return self->done_({Status::forbidden});
             self->append();
         });
     }
@@ -24,14 +24,15 @@ private:
     void append()
     {
         store_.append(intent_, [self = shared_from_this()](Result result) {
-            // 只有在原事务已回滚后才能走这三条路径。重新租借，读主库的最新结果。
+            // 只有在原事务已回滚后才能走以下路径。重新租借，读主库的最新结果。
             if (result.status == Status::duplicate) return self->lookup(Status::temporary);
-            if (result.status == Status::not_found) return self->lookup(Status::not_found);
+            if (result.status == Status::not_found || result.status == Status::forbidden ||
+                result.status == Status::empty_group) return self->lookup(result.status);
             if (result.status == Status::lock_retry) {
                 if (++self->retries_ <= 2) return self->lookup();
                 return self->done_({Status::temporary});
             }
-            self->done_(result);
+            self->done_(std::move(result));
         });
     }
 

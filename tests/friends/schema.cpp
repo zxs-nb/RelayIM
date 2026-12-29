@@ -35,13 +35,14 @@ void test_numeric_order_and_busy()
     observer.connect(params);
     mysql::results result;
     auto reset = [&] {
-        for (const char* sql : {"DROP TABLE IF EXISTS friendships", "DROP TABLE IF EXISTS inbox",
+        for (const char* sql : {"DROP TABLE IF EXISTS group_fanout", "DROP TABLE IF EXISTS group_members",
+                         "DROP TABLE IF EXISTS chat_groups", "DROP TABLE IF EXISTS friendships", "DROP TABLE IF EXISTS inbox",
                                 "DROP TABLE IF EXISTS messages", "DROP TABLE IF EXISTS inbox_head",
                                 "DROP TABLE IF EXISTS users, relayim_schema_migrations"})
             observer.execute(sql, result);
     };
     reset();
-    require(relayim::storage::migrate(params, "db/migrations").applied == 5, "fresh migrate");
+    require(relayim::storage::migrate(params, "db/migrations").applied == 8, "fresh migrate");
     observer.execute(
         "INSERT INTO users(uid,name,pass_hash,created_at) VALUES"
         "(2,'m08_u2',X'00',UTC_TIMESTAMP(6)),(7,'m08_u7',X'00',UTC_TIMESTAMP(6)),"
@@ -131,7 +132,7 @@ int main()
     try {
         auto params = relayim::lab::params();
         auto versions = relayim::storage::migrate(params, "db/migrations");
-        if (versions.applied + versions.already_applied != 5) return 1;
+        if (versions.applied + versions.already_applied != 8) return 1;
         boost::asio::io_context io;
         mysql::any_connection conn(io);
         conn.connect(params);

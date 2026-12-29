@@ -13,6 +13,7 @@
 |friendships|lo、hi 组成主键，lo 小于 hi；requested_by 为二者之一，state，索引 (hi,lo)，用户外键|双向只存一行，按两段索引分支查询，合并排序后取 limit+1|
 |chat_groups|gid 主键，owner_id 外键、create_cid、name、created_at，唯一 (owner_id,create_cid)|同键重试核对群名，锁群行以序列化成员变更|
 |group_members|主键 (gid,uid)，索引 (uid,gid)，群与用户外键|在群行锁保护下计数、加入与读成员。上限包含创建者|
+|group_fanout|mid 主外键引用 messages，recipients 为 1 至 31|按 mid 核对发送时目标数与实际收件箱份数|
 
 所有业务必填列非空。时间统一 UTC，只作展示。查询与写入都用绑定参数，SQL 结构由代码白名单决定。建议在租约上显式设定事务隔离 READ COMMITTED 并验证，读取群成员使用锁定的当前数据；禁止将未经重置的会话设置传给下一个租户。主库读取避免复制滞后干扰实验。不要以应用层先查后写代替唯一约束。
 
@@ -99,4 +100,21 @@ UNION ALL
 (SELECT lo AS peer,requested_by,state FROM friendships
  WHERE hi=? AND lo>? ORDER BY lo LIMIT ?)
 ORDER BY peer LIMIT ?;
+```
+
+## M09 小群快照和扇出
+
+在 005 后依次追加 [006 群](../db/migrations/006_chat_groups.sql)、[007 成员](../db/migrations/007_group_members.sql)、[008 扇出计数](../db/migrations/008_group_fanout.sql)。空库从 000 引导。只加表，旧消息无须回填。旧清单拒绝新账本，回退时保留新清单、表和卷。旧 CLI 对 group 的兼容限制见[协议](protocol.md#m09-小群)。
+
+1. 创建按 (owner_id,create_cid) 唯一键插入或做无变化更新。持锁读回 gid 和 VARBINARY(64) 群名，逐字节比较，匹配才幂等写入创建者。二者一次提交。gid 允许空洞。
+2. 加入和新群发先按 gid 锁 chat_groups 主键，再按 (gid,uid) 升序锁定读取成员，最多读 33 行用于识别越界。已有成员重复加入直接成功，其他人只在不足 32 人时写入。群发要求发送者在集合中，去掉本人后必须还有目标。
+3. 复用 M05 主库查键、唯一键仲裁、重复键回滚复查、限次锁重试与提交确认。群不存在、非成员或空群时也在确认回滚后复查发送键。命中历史记录只返回原 mid，不查现有成员。新键写 messages 后写 group_fanout，mid 既是主键也是引用 messages 的外键，recipients 记录计划份数 1 至 31。每个目标按 uid 数值升序执行 M05 的锁头、递增、插入。其间没有其他自增写入。全部步骤同一租约、一个事务，失败不保留部分计数、头行进度或收件箱副本。
+4. CLI 在 pending 中区分 dm 和 group，群发 target 是 gid。建群前另存 group_creates(account,cid,name,gid)，主键为 (account,cid)，确认前 gid 为空，确认后不可改写。两种键可同值。received 对 dm 校验本人收件 uid，对 group 校验正数 gid、排除本人发送，重复页仍逐字段核实。
+
+按单个群核对计划和实际份数。绑定本次 gid，发送者副本数必须为零，计划与实际相等。成员集合可能已变化，不能用当前成员数倒推历史。
+
+```sql
+SELECT m.mid, f.recipients, COUNT(i.uid) AS copies, COALESCE(SUM(i.uid=m.sender_id),0) AS self_copies
+FROM messages m LEFT JOIN group_fanout f USING(mid) LEFT JOIN inbox i USING(mid)
+WHERE m.kind='group' AND m.target_id=? GROUP BY m.mid;
 ```

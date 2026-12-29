@@ -15,8 +15,8 @@ int main()
         auto error = std::get_if<CommandError>(&cmd);
         if (valid && error) throw std::runtime_error("valid SEND_DM rejected");
         if (valid) {
-            const auto& dm = std::get<DirectMessage>(cmd);
-            if (dm.rid != "r" || dm.cid != obj.at("cid").as_string() ||
+            const auto& dm = std::get<SendCommand>(cmd);
+            if (dm.group || dm.rid != "r" || dm.cid != obj.at("cid").as_string() ||
                 dm.text != obj.at("text").as_string() || std::to_string(dm.to) != obj.at("to").as_string())
                 throw std::runtime_error("decoded fields");
         }

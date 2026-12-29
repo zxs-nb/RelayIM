@@ -3,16 +3,18 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace relayim::message {
 
 struct Intent {
     std::int64_t sender, to;
     std::string cid, text;
+    bool group = false;
 };
 
 enum class Status {
-    stored, conflict, forbidden, not_found, busy, temporary, unknown,
+    stored, conflict, forbidden, not_found, empty_group, busy, temporary, unknown,
     // 仅存储端与用例内部使用。
     absent, duplicate, lock_retry
 };
@@ -20,6 +22,7 @@ enum class Status {
 struct Result {
     Status status;
     std::int64_t mid = 0;
+    std::vector<std::int64_t> recipients{}; // 仅新群发提交后提示快照中的目标
 };
 
 class MessageStore {

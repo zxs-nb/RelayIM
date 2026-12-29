@@ -25,9 +25,15 @@ struct FriendCommand {
     std::int64_t after = 0, limit = 0;
 };
 
-struct DirectMessage {
+struct GroupCommand {
+    std::string rid, cid, name;
+    std::int64_t gid = 0; // 0 表示创建，加入时为已校验的正数
+};
+
+struct SendCommand {
     std::string rid, cid, text;
     std::int64_t to;
+    bool group;
 };
 
 struct AuthCommand {
@@ -51,7 +57,7 @@ struct CommandError {
     bool close_connection() const noexcept { return code != CommandErrorCode::bad_request; }
 };
 
-using CommandResult = std::variant<Ping, AuthCommand, DirectMessage, Sync, FriendCommand, CommandError>;
+using CommandResult = std::variant<Ping, AuthCommand, SendCommand, GroupCommand, Sync, FriendCommand, CommandError>;
 
 class CommandParser {
 public:

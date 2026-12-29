@@ -3,6 +3,7 @@
 #include "message/send_message.hpp"
 #include "message/sync_inbox.hpp"
 #include "friends/friend_service.hpp"
+#include "groups/group_service.hpp"
 #include "protocol/command_parser.hpp"
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/post.hpp>
@@ -34,11 +35,11 @@ struct Session::Frame {
 Session::Session(asio::ip::tcp::socket socket, std::uint64_t id,
                  std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer,
                  auth::AuthService* auth, message::SendMessage* messages,
-                 message::SyncInbox* inbox, friends::FriendService* friends)
+                 message::SyncInbox* inbox, friends::FriendService* friends, groups::GroupService* groups)
     : socket_(std::move(socket)), strand_(asio::make_strand(socket_.get_executor())),
       timer_(strand_), id_(id), directory_(std::move(directory)), limits_(limits),
       budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer)), auth_(auth),
-      messages_(messages), inbox_(inbox), friends_(friends)
+      messages_(messages), inbox_(inbox), friends_(friends), groups_(groups)
 {
 }
 
@@ -110,8 +111,10 @@ void Session::respond()
         return authenticated_request(inbox_, std::move(*sync_cmd));
     if (auto buddy = std::get_if<protocol::FriendCommand>(&cmd))
         return authenticated_request(friends_, std::move(*buddy));
-    if (auto dm = std::get_if<protocol::DirectMessage>(&cmd))
-        return direct_message(std::move(*dm));
+    if (auto group = std::get_if<protocol::GroupCommand>(&cmd))
+        return authenticated_request(groups_, std::move(*group));
+    if (auto send = std::get_if<protocol::SendCommand>(&cmd))
+        return send_message(std::move(*send));
     if (auto login = std::get_if<protocol::AuthCommand>(&cmd))
         return authenticate(std::move(*login));
     boost::json::object reply{{"v", 1}};
@@ -157,7 +160,7 @@ void Session::authenticated_request(Service* service, Command cmd)
     });
 }
 
-void Session::direct_message(protocol::DirectMessage cmd)
+void Session::send_message(protocol::SendCommand cmd)
 {
     if (!uid_ || !messages_) {
         return reply_body(boost::json::serialize(boost::json::object{
@@ -165,13 +168,19 @@ void Session::direct_message(protocol::DirectMessage cmd)
             {"code", uid_ ? "TEMPORARY" : "AUTH_REQUIRED"}, {"retryable", uid_ != 0}}));
     }
     arm(limits_.idle);
-    message::Intent intent{uid_, cmd.to, cmd.cid, std::move(cmd.text)};
+    message::Intent intent{uid_, cmd.to, cmd.cid, std::move(cmd.text), cmd.group};
     messages_->start(std::move(intent),
         [weak = weak_from_this(), executor = strand_, uid = uid_, rid = std::move(cmd.rid),
-         cid = std::move(cmd.cid), directory = directory_, to = cmd.to](message::Result result) {
+         cid = std::move(cmd.cid), directory = directory_, to = cmd.to, group = cmd.group](message::Result result) {
             // 发送端离线不影响已确认提交的提示，Redis 不参与 STORED 判定。
-            if (result.status == message::Status::stored) directory->committed(to);
-            asio::post(executor, [weak, uid, rid, cid, result] {
+            if (result.status == message::Status::stored) {
+                if (group) {
+                    for (auto recipient : result.recipients) directory->committed(recipient);
+                } else {
+                    directory->committed(to);
+                }
+            }
+            asio::post(executor, [weak, uid, rid, cid, result = message::Result{result.status, result.mid}] {
                 auto self = weak.lock();
                 if (self && self->state_ == State::open && self->gate_ == Gate::accepting && self->uid_ == uid)
                     self->message_result(rid, cid, result);
@@ -192,13 +201,14 @@ void Session::message_result(const std::string& rid, const std::string& cid, mes
         switch (result.status) {
         case Status::conflict: reply["code"] = "IDEMPOTENCY_CONFLICT"; break;
         case Status::forbidden: reply["code"] = "FORBIDDEN"; break;
+        case Status::empty_group: reply["code"] = "EMPTY_GROUP"; break;
         case Status::not_found: reply["code"] = "NOT_FOUND"; break;
         case Status::busy: reply["code"] = "BUSY"; break;
         case Status::unknown: reply["code"] = "UNKNOWN"; break;
         default: reply["code"] = "TEMPORARY"; break;
         }
         reply["retryable"] = result.status != Status::conflict && result.status != Status::forbidden &&
-                             result.status != Status::not_found;
+                             result.status != Status::not_found && result.status != Status::empty_group;
     }
     reply_body(boost::json::serialize(reply));
 }
