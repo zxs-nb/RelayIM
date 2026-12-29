@@ -80,3 +80,23 @@ v1 请求、响应及 CHANGED 的字段均不变。LOGGED_IN 的 node 由接入�
 
 - 节点间在独立 Redis 频道 `relay.v1.changed` 发布目标 uid 的规范正十进制字节串。无正文、mid、发送者、凭据或路由信息。接收方只查本机目录，发给客户端的仍是无载荷 CHANGED。CLI 的 `source=hint` 表示收到该帧，单凭帧无法区分本机和跨节点来源。
 - 发布者也订阅同一频道，本机快速提示与 Redis 回流可能重复。订阅端不再转发到 Redis。通知允许合并、丢失、延迟或重复。STORED、主库收件箱和逐设备游标沿用 M05、M06 的语义。订阅恢复后客户端仍需周期补拉。
+
+## M08 好友关系
+
+沿用 v1 帧和登录态，先执行 005 迁移再升级节点。旧节点会把好友请求当作 BAD_REQUEST。原有命令继续可用。私聊仍允许发给任何其他已注册用户。好友变化不产生 CHANGED，按需重新查询。
+
+- 除 v、type、rid 外，FRIEND_REQUEST 只收 to，FRIEND_ACCEPT 只收 peer，两者均为对方 uid 的规范正十进制字符串。FRIEND_LIST 只收 after、limit，与 SYNC 同样校验字符串游标和 1 至 50 的整数。非法字段返回 BAD_REQUEST，合法匿名请求返回 AUTH_REQUIRED。本人 uid 只取连接的登录结果。
+- 首次申请成功返回 FRIEND_STATE，peer 为对方 uid，state 为 pending。相同或反向申请返回已有状态，不改变申请方向。只有原接收方能显式通过，返回 accepted，接收方重复通过仍成功。双方再次申请均得到 accepted。
+- 向自己申请、接受自己或通过自己发出的申请均返回 FORBIDDEN，最后一条也适用于已通过的关系。申请目标未注册或接受时当前账号与 peer 没有关系，返回 NOT_FOUND。第三人不能指定别人的账号代为通过。上述业务错误不可重试。BUSY、TEMPORARY 可退避，写入结果不确定返回 UNKNOWN，用新 rid、同一账号和原操作对象重试或查询列表核实。
+- FRIENDS 同时包含待处理和已通过关系。pending 的 direction 对申请人为 out，对接收方为 in，accepted 恒为 both。按对方 uid 数值升序，严格大于 after。next 是本页最后一个 peer，空页原样返回 after。more 只表示该次查询有后续行。各页不共享快照，重新从 "0" 开始才能刷新游标之前的新关系或状态变化。此游标独立于收件箱 seq。
+
+例如 uid 7 申请 uid 2，随后 uid 2 查询收到的申请并接受。以下每两行是同一连接的一问一答。
+
+```jsonl
+{"v":1,"rid":"a1","type":"FRIEND_REQUEST","to":"2"}
+{"v":1,"rid":"a1","type":"FRIEND_STATE","peer":"2","state":"pending"}
+{"v":1,"rid":"b1","type":"FRIEND_LIST","after":"0","limit":20}
+{"v":1,"rid":"b1","type":"FRIENDS","items":[{"peer":"7","state":"pending","direction":"in"}],"next":"7","more":false}
+{"v":1,"rid":"b2","type":"FRIEND_ACCEPT","peer":"7"}
+{"v":1,"rid":"b2","type":"FRIEND_STATE","peer":"7","state":"accepted"}
+```

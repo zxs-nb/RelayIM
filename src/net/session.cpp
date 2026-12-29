@@ -2,6 +2,7 @@
 #include "auth/auth_service.hpp"
 #include "message/send_message.hpp"
 #include "message/sync_inbox.hpp"
+#include "friends/friend_service.hpp"
 #include "protocol/command_parser.hpp"
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/post.hpp>
@@ -33,11 +34,11 @@ struct Session::Frame {
 Session::Session(asio::ip::tcp::socket socket, std::uint64_t id,
                  std::shared_ptr<SessionDirectory> directory, Limits limits, Writer writer,
                  auth::AuthService* auth, message::SendMessage* messages,
-                 message::SyncInbox* inbox)
+                 message::SyncInbox* inbox, friends::FriendService* friends)
     : socket_(std::move(socket)), strand_(asio::make_strand(socket_.get_executor())),
       timer_(strand_), id_(id), directory_(std::move(directory)), limits_(limits),
       budget_(std::make_shared<ByteBudget>(limits.session_bytes)), writer_(std::move(writer)), auth_(auth),
-      messages_(messages), inbox_(inbox)
+      messages_(messages), inbox_(inbox), friends_(friends)
 {
 }
 
@@ -106,7 +107,9 @@ void Session::respond()
     auto cmd = protocol::CommandParser::parse(body_);
     std::fill(body_.begin(), body_.end(), '\0');
     if (auto sync_cmd = std::get_if<protocol::Sync>(&cmd))
-        return sync(std::move(*sync_cmd));
+        return authenticated_request(inbox_, std::move(*sync_cmd));
+    if (auto buddy = std::get_if<protocol::FriendCommand>(&cmd))
+        return authenticated_request(friends_, std::move(*buddy));
     if (auto dm = std::get_if<protocol::DirectMessage>(&cmd))
         return direct_message(std::move(*dm));
     if (auto login = std::get_if<protocol::AuthCommand>(&cmd))
@@ -128,15 +131,16 @@ void Session::respond()
     reply_body(boost::json::serialize(reply), terminal);
 }
 
-void Session::sync(protocol::Sync cmd)
+template<class Service, class Command>
+void Session::authenticated_request(Service* service, Command cmd)
 {
-    if (!uid_ || !inbox_) {
+    if (!uid_ || !service) {
         return reply_body(boost::json::serialize(boost::json::object{
             {"v", 1}, {"type", "ERROR"}, {"rid", cmd.rid},
             {"code", uid_ ? "TEMPORARY" : "AUTH_REQUIRED"}, {"retryable", uid_ != 0}}));
     }
     arm(limits_.idle);
-    inbox_->start(uid_, std::move(cmd), [weak = weak_from_this(), uid = uid_](std::string body) {
+    service->start(uid_, std::move(cmd), [weak = weak_from_this(), uid = uid_](std::string body) {
         auto session = weak.lock();
         if (!session || session->gate_ != Gate::accepting) return;
         // 页可能占满一帧。跨线程 post 前先预留，关闭竞争由 Frame 归还预算。

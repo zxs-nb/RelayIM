@@ -28,13 +28,13 @@ void exercise()
     observer.connect(params);
     mysql::results rows;
     auto reset = [&] {
-        for (auto sql : {"DROP TABLE IF EXISTS inbox", "DROP TABLE IF EXISTS messages",
+        for (auto sql : {"DROP TABLE IF EXISTS friendships", "DROP TABLE IF EXISTS inbox", "DROP TABLE IF EXISTS messages",
                          "DROP TABLE IF EXISTS inbox_head", "DROP TABLE IF EXISTS users, relayim_schema_migrations"})
             observer.execute(sql, rows);
     };
     reset();
-    require(storage::migrate(params, "db/migrations").applied == 4, "fresh migration");
-    require(storage::migrate(params, "db/migrations").already_applied == 4, "migration repeat");
+    require(storage::migrate(params, "db/migrations").applied == 5, "fresh migration");
+    require(storage::migrate(params, "db/migrations").already_applied == 5, "migration repeat");
     observer.execute("SELECT VERSION(),@@transaction_isolation,@@innodb_flush_log_at_trx_commit,"
                      "@@log_bin,@@sync_binlog", rows);
     std::cout << "version isolation flush binlog sync";

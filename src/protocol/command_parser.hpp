@@ -17,6 +17,14 @@ struct Sync {
     std::int64_t after, limit;
 };
 
+struct FriendCommand {
+    enum class Action { request, accept, list };
+    std::string rid;
+    Action action;
+    std::int64_t peer = 0;
+    std::int64_t after = 0, limit = 0;
+};
+
 struct DirectMessage {
     std::string rid, cid, text;
     std::int64_t to;
@@ -43,7 +51,7 @@ struct CommandError {
     bool close_connection() const noexcept { return code != CommandErrorCode::bad_request; }
 };
 
-using CommandResult = std::variant<Ping, AuthCommand, DirectMessage, Sync, CommandError>;
+using CommandResult = std::variant<Ping, AuthCommand, DirectMessage, Sync, FriendCommand, CommandError>;
 
 class CommandParser {
 public:

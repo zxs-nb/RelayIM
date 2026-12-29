@@ -14,8 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import wire
 import outbox
 import inbox
+import friends
 
-HELP = "register NAME | login NAME | dm UID [TEXT] | retry CID | pending | sync [LIMIT] | history | status | ping | help | quit"
+HELP = "register NAME | login NAME | dm UID [TEXT] | retry CID | pending | sync [LIMIT] | history | friend-request UID | friend-accept UID | friends [AFTER [LIMIT]] | status | ping | help | quit"
 ERRORS = {"BAD_REQUEST", "AUTH_FAILED", "NAME_TAKEN", "ALREADY_LOGGED_IN",
           "BUSY", "TEMPORARY", "UNKNOWN", "UNSUPPORTED_VERSION"}
 
@@ -103,6 +104,11 @@ def command_loop(sock, profile, resources, node, period):
                 db = resources.enter_context(closing(outbox.open_db(path)))
                 receiver = inbox.Inbox(db, account, period)
                 receiver.pull(sock, source="login")
+        elif args and args[0] in ("friend-request", "friend-accept", "friends"):
+            if receiver:
+                friends.command(sock, receiver, args)
+            else:
+                print("请先登录")
         elif args and args[0] in ("sync", "history"):
             if not receiver:
                 print("请先登录")

@@ -83,3 +83,20 @@ MySQL 仍用 004 账本，按上文分页 SQL 绑定会话 uid、after 和 limit
 CLI 在原 profile 文件上按需建表，保留 pending。received 的列为 account、seq、mid、sender、kind、target、body。seq 与 progress.last_seq 使用 SQLite INTEGER，其余字段为 TEXT。账号键沿用 M05。换库或换设备必须使用独立 profile。
 
 每次按本地已提交游标请求。用 BEGIN IMMEDIATE 串行本地写入，核对从请求 after+1 开始的每一项、目标账号、条数与 next。覆盖旧范围时逐项核对全部载荷。新行必须同时通过 (account,seq) 主键与 (account,mid) 唯一约束。只在整页成功且新进度更大时更新 progress，同一事务提交。空页、重复页不得回退进度。缺口或映射冲突整页回滚，保留原游标重试，持续失败提示检查。history 只展示已落地的序号与标识，不打印正文。
+
+## M08 单行好友关系
+
+在 004 后追加 [005_friendships](../db/migrations/005_friendships.sql)。全新安装按 000 到 005 执行，升级仅加表，不回填或改写旧数据。旧版迁移清单拒绝新版账本，回退节点保留 005 清单、表和卷。
+
+- 将登录 uid 与对方 uid 按数值取小、大作为 lo、hi。两端外键引用 users。主键 (lo,hi) 和检查约束保证正数、严格升序、申请人为一端，state 只允许精确的 pending 或 accepted。requested_by 在通过后仍保留。
+- 申请在单一事务中核实目标存在，插入 pending。主键冲突时做无变化更新，保留原申请人和状态，持锁回读结果。接受先按主键 SELECT ... FOR UPDATE，缺行回滚。更新同时限定主键、requested_by 等于对方且 state 为 pending。按锁定的原状态和影响行数区分本人越权、首次通过与接收方重试。写成功响应只在 COMMIT 确认后发出。
+- 列表在主库一条语句中读取两段，各自和最外层都绑定 limit+1。lo < hi 保证两段不重叠，外层最多合并 102 行。首段可用 PRIMARY，次段可用 idx_friendships_hi_lo。只取前 limit 项，额外一行用于 more。当前每项仅有固定枚举和最多 19 位的 uid，最大页远小于 65536 字节，序列化后再检查实际长度。
+
+```sql
+(SELECT hi AS peer,requested_by,state FROM friendships
+ WHERE lo=? AND hi>? ORDER BY hi LIMIT ?)
+UNION ALL
+(SELECT lo AS peer,requested_by,state FROM friendships
+ WHERE hi=? AND lo>? ORDER BY lo LIMIT ?)
+ORDER BY peer LIMIT ?;
+```

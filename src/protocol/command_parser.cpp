@@ -134,11 +134,20 @@ CommandResult parse_envelope(const json::object& object)
         const auto* value = object.if_contains(key);
         return value ? value->if_string() : nullptr;
     };
-    if (type && *type == "SYNC" && object.size() == 5) {
+    if (type && (*type == "FRIEND_REQUEST" || *type == "FRIEND_ACCEPT") && object.size() == 4) {
+        bool accept = *type == "FRIEND_ACCEPT";
+        auto peer = decimal(string_field(accept ? "peer" : "to"), false);
+        if (peer) return FriendCommand{std::move(request_id),
+            accept ? FriendCommand::Action::accept : FriendCommand::Action::request, *peer};
+    }
+    if (type && (*type == "SYNC" || *type == "FRIEND_LIST") && object.size() == 5) {
         auto after = decimal(string_field("after"), true);
         auto limit = object.if_contains("limit");
-        if (after && limit && limit->is_int64() && limit->as_int64() >= 1 && limit->as_int64() <= 50)
+        if (after && limit && limit->is_int64() && limit->as_int64() >= 1 && limit->as_int64() <= 50) {
+            if (*type == "FRIEND_LIST")
+                return FriendCommand{std::move(request_id), FriendCommand::Action::list, 0, *after, limit->as_int64()};
             return Sync{std::move(request_id), *after, limit->as_int64()};
+        }
     }
     if (type && *type == "SEND_DM" && object.size() == 6) {
         auto cid = string_field("cid"), text = string_field("text");
