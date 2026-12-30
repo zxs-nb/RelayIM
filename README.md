@@ -1,6 +1,12 @@
 # RelayIM · 用 Boost 构建可靠消息服务
 
-**桌面端协作版 1.3 · [模块进度](tracking/status.md)**。从 [M00 手测手册](docs/testing/M00.md) 构建离线依赖探针，工具版本和缓存处理见 [构建说明](docs/toolchain.md)。全量回归也会运行协议自检、可靠性参考模型和文档检查器。服务端、部署和压测由后续模块实现。
+**桌面端协作版 1.3 · [模块进度](tracking/status.md)**。从 [M00 手测手册](docs/testing/M00.md) 构建离线依赖探针，工具版本和缓存处理见 [构建说明](docs/toolchain.md)。全量回归也会运行协议自检、可靠性参考模型和文档检查器。
+
+## 重建与双节点实验
+
+在 Ubuntu 工程根目录准备[本机工具链](docs/local-toolchain.md)、Docker Compose 和本地 `mysql:8.4` 镜像、Redis 服务端与命令行。按 [M11-B](docs/testing/M11.md#m11-b-重建与双节点实验) 从空构建目录生成 Release，启动项目专用主库并迁移。小规模实验自动启动两个回环节点，发送端登录 A，接收端登录 B。逐条核对发送键、主库收件箱和接收端 SQLite 后，再读两类延迟和对照结果。
+
+标准 CLI、双节点代理、故障回放、停机与回退见 [M10 部署手册](docs/testing/M10.md)。M10 的故障用例会停启其专用主库，请按手册分开运行两个实验环境。
 
 **首次使用请先看 [桌面端协作指南](docs/06-desktop.md) 与 [本机工具链](docs/local-toolchain.md)**。当前不启用旧自动调度。
 

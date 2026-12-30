@@ -392,3 +392,28 @@ if(RELAYIM_TEST_FAULT)
     set_tests_properties(${fault_tests} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         LABELS M10 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
+
+add_test(NAME bench_latency COMMAND Python3::Interpreter -B bench/latency_demo.py)
+add_test(NAME bench_results COMMAND Python3::Interpreter -B bench/test_results.py)
+set_tests_properties(bench_latency bench_results PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" LABELS M11 TIMEOUT 15)
+
+option(RELAYIM_TEST_BENCH "Run the M11 two-node smoke matrix on relayim_m11" OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND RELAYIM_SANITIZER STREQUAL "none")
+    add_executable(bench_observe bench/observe.cpp)
+    target_link_libraries(bench_observe PRIVATE relayim_storage)
+    set_target_properties(bench_observe PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+elseif(RELAYIM_TEST_BENCH)
+    message(FATAL_ERROR "M11 measurements require Release without sanitizers")
+endif()
+if(RELAYIM_TEST_BENCH)
+    add_executable(bench_server src/app/main.cpp src/storage/mysql_runtime.cpp)
+    target_link_libraries(bench_server PRIVATE relayim_net relayim_auth relayim_mysql_messages relayim_notify)
+    target_include_directories(bench_server PRIVATE bench)
+    target_compile_definitions(bench_server PRIVATE RELAYIM_BENCH_METRICS)
+    set_target_properties(bench_server PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    add_test(NAME bench_matrix COMMAND Python3::Interpreter -B bench/run.py
+        --build ${CMAKE_CURRENT_BINARY_DIR} --scenario matrix --clients 4 --seconds 2 --warmup 1 --drain 2)
+    set_tests_properties(bench_matrix PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        LABELS M11 RUN_SERIAL TRUE TIMEOUT 240)
+endif()

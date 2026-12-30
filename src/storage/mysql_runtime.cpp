@@ -1,4 +1,7 @@
 #include "storage/mysql_runtime.hpp"
+#ifdef RELAYIM_BENCH_METRICS
+#include "pool_metrics.hpp"
+#endif
 
 #include <boost/asio/cancel_at.hpp>
 #include <boost/asio/detached.hpp>
@@ -33,6 +36,9 @@ struct MySqlRuntime::State {
     std::atomic<std::size_t> pending{0};
     std::atomic<bool> stopping{false};
     const std::size_t max_pending;
+#ifdef RELAYIM_BENCH_METRICS
+    bench::PoolMetrics metrics;
+#endif
 };
 
 MySqlRuntime::MySqlRuntime(asio::any_io_executor executor, mysql::pool_params params,
@@ -61,6 +67,9 @@ bool MySqlRuntime::async_acquire(Clock::time_point deadline, AcquireHandler hand
     } while (!state->pending.compare_exchange_weak(pending, pending + 1));
 
     try {
+#ifdef RELAYIM_BENCH_METRICS
+        handler = state->metrics.timed(std::move(handler), pending + 1);
+#endif
         asio::post(state->strand, [state, deadline, handler = std::move(handler)]() mutable {
             if (state->stopping || Clock::now() >= deadline) {
                 --state->pending;

@@ -17,7 +17,7 @@ python3 -m unittest discover -s tests/plan -v
 
 CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版本。表中 cmake/ctest 命令均在临时 PATH 子 Shell 中执行，或使用绝对路径。
 
-**M00 至 M10 已提供实际手册。** 后续入口随对应模块交付启用。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
+各模块使用各自的实验环境。手动动作按任务卡编号 Mxx-B 记录，使用本轮实际运行结果验收。
 
 |引入|应提供的入口|应观察的结果|
 |---|---|---|
@@ -32,7 +32,7 @@ CMake、CTest 统一按 [本机工具链](../local-toolchain.md) 使用独立版
 |[M08](M08.md)|在独立 M08 实验库运行 friend-request UID、friend-accept UID、friends 0 1 和 friend_observe|双方从 pending 的 out、in 变为 accepted 的 both，重复接受仍只一行|
 |[M09](M09.md)|在独立 M09 实验库运行 group-create、group-join、group-send、retry 和 group_observe|发送者无副本，在线、离线各一份，加入后重试老键不补发|
 |[M10](M10.md)|专用 Compose 主库、独立 Nginx stream 9100 和两节点，按手册运行 python3 -B tests/fault/run.py --case committed-before-reply|经代理重登 B 取回原 mid，Redis 离线时补齐，重启 A 和 Redis 后恢复跨节点提示|
-|M11|python3 bench/run.py --scenario uniform --clients 20 --seconds 60|先跑低负载冒烟，保存配置、错误数、吞吐和分位数，禁止拿冒烟数字当容量|
+|[M11](M11.md)|按手册准备 relayim_m11 和 Release，运行 `python3 -B bench/run.py --build "$m11_build" --scenario uniform --clients 20 --seconds 60`|先核对主库与本地集合、未完成数，再比较 STORED 与接收端提交延迟。用 matrix 复跑三轮提示与热点对照。|
 
 ## 双终端操作脚本
 
